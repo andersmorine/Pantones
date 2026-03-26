@@ -1,0 +1,663 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Pesquisa de Pantones</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: Arial, sans-serif; margin: 20px; background-color: #f4f4f4; color: #333; }
+    h1 { color: #0056b3; margin-bottom: 4px; }
+
+    /* Status bar */
+    #statusBar {
+      display: flex; align-items: center; gap: 10px;
+      padding: 6px 12px; border-radius: 6px; margin-bottom: 12px;
+      font-size: 13px; background: #e8f4fd; border: 1px solid #b8d9f0;
+      transition: background 0.3s;
+    }
+    #statusBar.ok    { background: #e8f9ef; border-color: #a3ddb5; color: #1a7a3a; }
+    #statusBar.error { background: #fdecea; border-color: #f5b8b4; color: #b71c1c; }
+    #statusBar.sync  { background: #fff8e1; border-color: #ffe082; color: #7a5f00; }
+    #statusDot { width: 10px; height: 10px; border-radius: 50%; background: #aaa; flex-shrink: 0; }
+    #statusBar.ok    #statusDot { background: #2ecc71; }
+    #statusBar.error #statusDot { background: #e74c3c; }
+    #statusBar.sync  #statusDot { background: #f39c12; animation: pulse 1s infinite; }
+    @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.4} }
+
+    /* Config panel */
+    #configPanel {
+      background: #fff3cd; border: 1px solid #ffc107; border-radius: 6px;
+      padding: 12px 16px; margin-bottom: 14px; font-size: 14px;
+    }
+    #configPanel input[type=text] {
+      width: 100%; padding: 7px 10px; font-size: 14px;
+      border: 1px solid #ccc; border-radius: 4px; margin-top: 6px;
+    }
+    #configPanel .btns { margin-top: 8px; display: flex; gap: 8px; flex-wrap: wrap; }
+
+    /* Search & add */
+    #searchBar, #pantoneInput, #numeroInput { font-size: 16px; padding: 10px; margin: 5px 0; }
+    #searchBar { width: 100%; }
+    .addRow { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
+    .addRow input { flex: 1; min-width: 120px; }
+
+    /* Table */
+    table { width: 100%; border-collapse: collapse; margin-top: 16px; background: #fff; box-shadow: 0 0 10px rgba(0,0,0,0.1); }
+    th, td { border: 1px solid #ddd; padding: 12px; text-align: left; }
+    th { background-color: #007bff; color: white; cursor: pointer; user-select: none; }
+    th:hover { background-color: #0056b3; }
+    tr:nth-child(even) { background-color: #f2f2f2; }
+    tr:hover { background-color: #e9e9e9; }
+    .actions button { margin-right: 5px; }
+
+    /* Buttons */
+    button {
+      font-size: 14px; padding: 8px 14px; cursor: pointer;
+      border: none; border-radius: 4px; background: #007bff; color: white;
+    }
+    button:hover { background: #0056b3; }
+    button.danger  { background: #dc3545; }
+    button.danger:hover  { background: #a71d2a; }
+    button.success { background: #28a745; }
+    button.success:hover { background: #1a6e30; }
+    button.warn    { background: #fd7e14; }
+    button.warn:hover    { background: #c96209; }
+    button:disabled { background: #aaa; cursor: not-allowed; }
+
+    #countInfo { font-size: 13px; color: #555; margin-top: 6px; }
+
+    /* Modal */
+    #modal { display:none; position:fixed; inset:0; background:rgba(0,0,0,.5); z-index:1000; align-items:center; justify-content:center; }
+    #modal.open { display:flex; }
+    #modalBox { background:#fff; padding:24px; border-radius:8px; max-width:400px; width:90%; text-align:center; }
+    #modalBox h3 { margin-top:0; }
+    #modalBox .btns { margin-top:16px; display:flex; gap:10px; justify-content:center; }
+  
+  /* ── Paginação ── */
+  #pagination button {
+    min-width:36px; height:32px; padding:0 10px;
+    border:1px solid #d1d5db; background:#fff;
+    border-radius:6px; cursor:pointer; font-size:13px;
+    transition:background 0.15s;
+  }
+  #pagination button:hover { background:#f3f4f6; }
+  #pagination button:disabled { opacity:0.4; cursor:default; }
+
+  /* ── Coluna Fórmula ── */
+  .formula-cell {
+    font-size: 15px; color: #374151;
+    min-width: 180px; max-width: 340px; word-break: break-word;
+  }
+  .formula-cell:empty::before {
+    content: "Adicionar fórmula...";
+    color: #d1d5db; font-style: italic; font-size: 11px;
+  }
+  .formula-cell:focus {
+    outline: 2px solid #10b981; border-radius: 3px; background: #f0fdf4;
+  }
+
+
+  /* ── Proteção edição inline (duplo clique) ── */
+  .editable-cell { cursor: default; user-select: none; }
+  .editable-cell:hover::after { content: " ✎"; font-size: 11px; color: #bbb; margin-left: 4px; }
+  .editable-cell.cell-editing {
+    cursor: text; outline: 2px solid #3b82f6; border-radius: 3px;
+    background: #eff6ff !important; user-select: text;
+  }
+  .editable-cell.cell-editing::after { content: "" !important; }
+  .editable-cell.cell-saved { animation: flashGreen 1.2s ease; }
+  .editable-cell.cell-error { animation: flashRed  1.2s ease; }
+  @keyframes flashGreen { 0% { background: #bbf7d0; } 100% { background: transparent; } }
+  @keyframes flashRed   { 0% { background: #fecaca; } 100% { background: transparent; } }
+
+</style>
+</head>
+<body>
+
+  <!-- Status bar -->
+  <div id="statusBar">
+    <span id="statusDot"></span>
+    <span id="statusText">A inicializar...</span>
+    <span style="margin-left:auto; font-size:12px; color:#888;" id="lastSyncText"></span>
+    <button id="refreshBtn" onclick="loadFromCloud()" style="padding:4px 10px; font-size:12px;">↻ Atualizar</button>
+  </div>
+
+  <h1>Pesquisa de Pantones</h1>
+
+  <!-- Config panel (shown when URL not configured) -->
+  <div id="configPanel">
+    <strong>⚙️ Configuração — URL do Google Apps Script</strong>
+    <p style="margin:4px 0 6px">Cole aqui o URL da implementação do Apps Script para ativar a sincronização:</p>
+    <input type="text" id="urlInput" placeholder="https://script.google.com/macros/s/...../exec" />
+    <div class="btns">
+      <button class="success" onclick="saveUrl()">💾 Guardar URL</button>
+      <button class="warn"    onclick="importInitialData()">☁️ Importar dados para a Cloud (1ª vez)</button>
+      <button onclick="importFromLocalStorage()" style="background:#17a2b8;color:white;margin-right:6px;">📦 Importar LocalStorage → Cloud</button><button onclick="toggleConfig()" style="background:#666;">Fechar</button>
+    </div>
+    <p id="configStatus" style="margin:6px 0 0; font-size:13px;"></p>
+  </div>
+
+  <!-- Search -->
+  <input type="text" id="searchBar" onkeyup="filterTable()" placeholder="Pesquisar por número ou nome do Pantone..."/>
+
+  <!-- Add row -->
+  <div class="addRow">
+    <input type="text" id="numeroInput" placeholder="Número (ex: 1575)"/>
+    <input type="text" id="pantoneInput" placeholder="Nome / Código Pantone"/>
+    <button class="success" onclick="addPantone()">+ Adicionar</button>
+    <button onclick="requestConfigAccess()" style="background:#6c757d; font-size:13px; padding:8px 12px;">⚙️ Configurar</button>
+  </div>
+
+  <div id="countInfo"></div>
+
+  <table id="pantoneTable">
+    <thead>
+      <tr>
+        <th onclick="sortTable(0)" title="Ordenar por Nº">Nº ↕</th>
+        <th onclick="sortTable(1)" title="Ordenar por nome">PANTONE ↕</th>
+        <th onclick="sortTable(2)" title="Ordenar por fórmula">FÓRMULA ↕</th>
+        <th>Ações</th>
+      </tr>
+    </thead>
+    <tbody></tbody>
+  </table>
+
+  <!-- Paginação -->
+  <div id="pagination" style="display:flex;align-items:center;justify-content:center;gap:6px;margin:14px 0;flex-wrap:wrap;"></div>
+
+  <!-- Confirm modal -->
+  <div id="modal">
+    <div id="modalBox">
+      <h3 id="modalTitle">Confirmar</h3>
+      <p id="modalMsg"></p>
+      <div class="btns">
+        <button class="danger"  id="modalConfirm">Confirmar</button>
+        <button onclick="closeModal()" style="background:#6c757d;">Cancelar</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+  // ============================================================
+  //  CONFIGURAÇÃO — cole o URL do Apps Script aqui (opcional,
+  //  pode também configurar pelo painel ⚙️ acima)
+  // ============================================================
+  const APPS_SCRIPT_URL = localStorage.getItem("pantone_api_url") || "";
+
+  // Intervalo de atualização automática (ms) — padrão: 60 segundos
+  const AUTO_REFRESH_INTERVAL = 60000;
+
+  // ============================================================
+  //  Dados padrão (usados na importação inicial para a Cloud)
+  // ============================================================
+  const DEFAULT_DATA = [{"Nº": "0001", "PANTONE": "268"}, {"Nº": "0002", "PANTONE": "234"}, {"Nº": "0003", "PANTONE": "179"}, {"Nº": "0004", "PANTONE": "151"}, {"Nº": "0005", "PANTONE": "198"}, {"Nº": "0006", "PANTONE": "1235"}, {"Nº": "0007", "PANTONE": "185"}, {"Nº": "0008", "PANTONE": "193"}, {"Nº": "0009", "PANTONE": "Bordeaux - Qt. Cesta - Ama - 350- R.Red - 600 - Preto - 200"}, {"Nº": "0010", "PANTONE": "181"}, {"Nº": "0011", "PANTONE": "137"}, {"Nº": "0012", "PANTONE": "363"}, {"Nº": "0013", "PANTONE": "224"}, {"Nº": "0014", "PANTONE": "203"}, {"Nº": "0015", "PANTONE": "207"}, {"Nº": "0016", "PANTONE": "200"}, {"Nº": "0017", "PANTONE": "9043"}, {"Nº": "0018", "PANTONE": "229"}, {"Nº": "0019", "PANTONE": "257"}, {"Nº": "0020", "PANTONE": "2695  - Violet - 160 - Preto 100"}, {"Nº": "0021", "PANTONE": "2425"}, {"Nº": "0022", "PANTONE": "371"}, {"Nº": "0023", "PANTONE": "0000"}, {"Nº": "0024", "PANTONE": "356"}, {"Nº": "0025", "PANTONE": "390"}, {"Nº": "0026", "PANTONE": "340"}, {"Nº": "0027", "PANTONE": "375"}, {"Nº": "0028", "PANTONE": "346"}, {"Nº": "0029", "PANTONE": "396"}, {"Nº": "0030", "PANTONE": "2343 Duas Meias"}, {"Nº": "0031", "PANTONE": "472"}, {"Nº": "0032", "PANTONE": "411"}, {"Nº": "0033", "PANTONE": "426"}, {"Nº": "0034", "PANTONE": "429"}, {"Nº": "0035", "PANTONE": "427"}, {"Nº": "0036", "PANTONE": "455"}, {"Nº": "0037", "PANTONE": "485+preto"}, {"Nº": "0038", "PANTONE": "461"}, {"Nº": "0039", "PANTONE": "419 solar da bouças"}, {"Nº": "0040", "PANTONE": "4625 - Y-260 - W.R - 100 - Reflex - 15 - Preto 300"}, {"Nº": "0041", "PANTONE": "562"}, {"Nº": "0042", "PANTONE": "571"}, {"Nº": "0043", "PANTONE": "551"}, {"Nº": "0044", "PANTONE": "359 verde vale da tabua"}, {"Nº": "0045", "PANTONE": "651"}, {"Nº": "0046", "PANTONE": "697"}, {"Nº": "0047", "PANTONE": "605"}, {"Nº": "0048", "PANTONE": "629"}, {"Nº": "0049", "PANTONE": "660"}, {"Nº": "0050", "PANTONE": "2945"}, {"Nº": "0051", "PANTONE": "5655"}, {"Nº": "0052", "PANTONE": "287"}, {"Nº": "0053", "PANTONE": "172"}, {"Nº": "0054", "PANTONE": "485"}, {"Nº": "0055", "PANTONE": "8783"}, {"Nº": "0056", "PANTONE": "542 Lopes Pereira"}, {"Nº": "0057", "PANTONE": "383"}, {"Nº": "0058", "PANTONE": "7467"}, {"Nº": "0059", "PANTONE": "2041"}, {"Nº": "0060", "PANTONE": "188"}, {"Nº": "0061", "PANTONE": "7405"}, {"Nº": "0062", "PANTONE": "4755"}, {"Nº": "0063", "PANTONE": "488"}, {"Nº": "0064", "PANTONE": "7513"}, {"Nº": "0065", "PANTONE": "2597"}, {"Nº": "0066", "PANTONE": "7427"}, {"Nº": "0067", "PANTONE": "185"}, {"Nº": "0068", "PANTONE": "7534"}, {"Nº": "0069", "PANTONE": "1807"}, {"Nº": "0070", "PANTONE": "7506"}, {"Nº": "0071", "PANTONE": "\"2LATAS\" W. gray 1"}, {"Nº": "0072", "PANTONE": "cool gray 6"}, {"Nº": "0073", "PANTONE": "3415"}, {"Nº": "0074", "PANTONE": "P 2945 - Cyan - 403 - Reflex - 282 Ruyb. Red - 91 Preto - 125"}, {"Nº": "0075", "PANTONE": "238"}, {"Nº": "0076", "PANTONE": "376"}, {"Nº": "0077", "PANTONE": "2685"}, {"Nº": "0078", "PANTONE": "\"2LATAS\" 7500 verissimo"}, {"Nº": "0079", "PANTONE": "208"}, {"Nº": "0080", "PANTONE": "7692 \"\"SEM COMPOSIÇÃO\"\" 20/01/2026"}, {"Nº": "0081", "PANTONE": "7685 - T.W - 153 - RUBINE - 123 - CYAN - 230 - BLACK - 22"}, {"Nº": "0082", "PANTONE": "cool gray 2"}, {"Nº": "0083", "PANTONE": "cool gray Paço do Conde"}, {"Nº": "0084", "PANTONE": "cool gray 11"}, {"Nº": "0085", "PANTONE": "7641"}, {"Nº": "0086", "PANTONE": "7417"}, {"Nº": "0087", "PANTONE": "1805 revenda"}, {"Nº": "0088", "PANTONE": "7554"}, {"Nº": "0089", "PANTONE": "5747"}, {"Nº": "0090", "PANTONE": "7710"}, {"Nº": "0091", "PANTONE": "7461"}, {"Nº": "0092", "PANTONE": "3165"}, {"Nº": "0093", "PANTONE": "10368"}, {"Nº": "0094", "PANTONE": "2622"}, {"Nº": "0095", "PANTONE": "148"}, {"Nº": "0096", "PANTONE": "5807"}, {"Nº": "0097", "PANTONE": "543"}, {"Nº": "0098", "PANTONE": "5285"}, {"Nº": "0099", "PANTONE": "5483"}, {"Nº": "0100", "PANTONE": "202"}, {"Nº": "0101", "PANTONE": "4625"}, {"Nº": "0102", "PANTONE": "ENCOSTA DA CESTA - Y- 420 - W.RED - 30 - REFLEX -370 - BLACK 3"}, {"Nº": "0103", "PANTONE": "8867"}, {"Nº": "0104", "PANTONE": "7687 fanystage"}, {"Nº": "0105", "PANTONE": "724"}, {"Nº": "0106", "PANTONE": "348"}, {"Nº": "0107", "PANTONE": "7503"}, {"Nº": "0108", "PANTONE": "2041"}, {"Nº": "0109", "PANTONE": "1955 - Pantone na Lata 576"}, {"Nº": "0110", "PANTONE": "279"}, {"Nº": "0111", "PANTONE": "636"}, {"Nº": "0112", "PANTONE": "4525"}, {"Nº": "0113", "PANTONE": "FUNDO ***Casa de Santar Dão  ( Bege)***"}, {"Nº": "0114", "PANTONE": "159"}, {"Nº": "0115", "PANTONE": "347"}, {"Nº": "0116", "PANTONE": "7647"}, {"Nº": "0117", "PANTONE": "Warm gray 7"}, {"Nº": "0118", "PANTONE": "10258"}, {"Nº": "0119", "PANTONE": "5255"}, {"Nº": "0120", "PANTONE": "125"}, {"Nº": "0121", "PANTONE": "9043"}, {"Nº": "0122", "PANTONE": "Creme (Ctr Rotulo)  Casa de Santar Dão  -"}, {"Nº": "0123", "PANTONE": "7461"}, {"Nº": "0124", "PANTONE": "7488"}, {"Nº": "0125", "PANTONE": "538"}, {"Nº": "0126", "PANTONE": "7547"}, {"Nº": "0127", "PANTONE": "364"}, {"Nº": "0128", "PANTONE": "black u"}, {"Nº": "0129", "PANTONE": "1375"}, {"Nº": "0130", "PANTONE": "1817"}, {"Nº": "0131", "PANTONE": "548"}, {"Nº": "0132", "PANTONE": "701"}, {"Nº": "0133", "PANTONE": "azul mare alta"}, {"Nº": "0134", "PANTONE": "azul quebra nozes"}, {"Nº": "0135", "PANTONE": "verde quebra nozes"}, {"Nº": "0136", "PANTONE": "283c T.W - 500 Cyan - 10 - Reflex - 25 - Y - 5"}, {"Nº": "0137", "PANTONE": "cinza agrifado mil fontes"}, {"Nº": "0138", "PANTONE": "ouro agrifado mil fontes"}, {"Nº": "0139", "PANTONE": "4485"}, {"Nº": "0140", "PANTONE": "9060"}, {"Nº": "0141", "PANTONE": "115"}, {"Nº": "0142", "PANTONE": "711"}, {"Nº": "0143", "PANTONE": "377"}, {"Nº": "0144", "PANTONE": "cinza vinhas"}, {"Nº": "0145", "PANTONE": "408"}, {"Nº": "0146", "PANTONE": "1785"}, {"Nº": "0147", "PANTONE": "613"}, {"Nº": "0148", "PANTONE": "7620"}, {"Nº": "0149", "PANTONE": "1-1 u"}, {"Nº": "0150", "PANTONE": "2133"}, {"Nº": "0151", "PANTONE": "2336"}, {"Nº": "0152", "PANTONE": "amarelo cavalo"}, {"Nº": "0153", "PANTONE": "W Gray 5"}, {"Nº": "0154", "PANTONE": "2965"}, {"Nº": "0155", "PANTONE": "9244"}, {"Nº": "0156", "PANTONE": "377"}, {"Nº": "0157", "PANTONE": "2765"}, {"Nº": "0158", "PANTONE": "8720 c"}, {"Nº": "0159", "PANTONE": "7751"}, {"Nº": "0160", "PANTONE": "7206"}, {"Nº": "0161", "PANTONE": "silvaso v. claro"}, {"Nº": "0162", "PANTONE": "175"}, {"Nº": "0163", "PANTONE": "3005"}, {"Nº": "0164", "PANTONE": "7700"}, {"Nº": "0165", "PANTONE": "albarino vc"}, {"Nº": "0166", "PANTONE": "albarino vc"}, {"Nº": "0167", "PANTONE": "9101 u"}, {"Nº": "0168", "PANTONE": "280"}, {"Nº": "0169", "PANTONE": "2935"}, {"Nº": "0170", "PANTONE": "376 u"}, {"Nº": "0171", "PANTONE": "131 u"}, {"Nº": "0172", "PANTONE": "leira seca"}, {"Nº": "0173", "PANTONE": "673 -  T.w - 270 g - Rub. Red - 35 - Preto - 2"}, {"Nº": "0174", "PANTONE": "561 u"}, {"Nº": "0175", "PANTONE": "bege jardim secreto"}, {"Nº": "0176", "PANTONE": "Cool Gray 9 - P. Cool G 9 T.w - 240  Y - 18 W. Red - 5  Blue 072 - 12 P- 165 - Lima & Smith"}, {"Nº": "0177", "PANTONE": "382 u"}, {"Nº": "0178", "PANTONE": "281 azul capla"}, {"Nº": "0179", "PANTONE": "P.5165u - T.W - 500 - Y - 8 Rub.Red - 9 W.Red - 17 - Preto - 20"}, {"Nº": "0180", "PANTONE": "335"}, {"Nº": "0181", "PANTONE": "418"}, {"Nº": "0182", "PANTONE": "tojeria azul"}, {"Nº": "0183", "PANTONE": "tojeira verde"}, {"Nº": "0184", "PANTONE": "5845"}, {"Nº": "0185", "PANTONE": "5845"}, {"Nº": "0186", "PANTONE": "173"}, {"Nº": "0187", "PANTONE": "Creme Fita Preta"}, {"Nº": "0188", "PANTONE": "1615u"}, {"Nº": "0189", "PANTONE": "876 J.M Fernandes"}, {"Nº": "0190", "PANTONE": "626u Vale da Tabua"}, {"Nº": "0191", "PANTONE": "3252"}, {"Nº": "0192", "PANTONE": "Azul Claro Terrinha"}, {"Nº": "0193", "PANTONE": "2029"}, {"Nº": "0194", "PANTONE": "rosa u claro terrina"}, {"Nº": "0000", "PANTONE": "0000"}, {"Nº": "0196", "PANTONE": "631"}, {"Nº": "0197", "PANTONE": "5815 u"}, {"Nº": "0198", "PANTONE": "323"}, {"Nº": "0199", "PANTONE": "424"}, {"Nº": "0200", "PANTONE": "bege rose"}, {"Nº": "0201", "PANTONE": "324"}, {"Nº": "0202", "PANTONE": "403"}, {"Nº": "0203", "PANTONE": "2417"}, {"Nº": "0204", "PANTONE": "bege brimus c. alonso"}, {"Nº": "0205", "PANTONE": "2292 moreira e picard"}, {"Nº": "0206", "PANTONE": "306"}, {"Nº": "0207", "PANTONE": "360"}, {"Nº": "0208", "PANTONE": "bege adega sabrosa"}, {"Nº": "0209", "PANTONE": "vermelho adega sabrosa"}, {"Nº": "0210", "PANTONE": "8584 rolan"}, {"Nº": "0211", "PANTONE": "3302 u silvoso"}, {"Nº": "0212", "PANTONE": "2347"}, {"Nº": "0213", "PANTONE": "648"}, {"Nº": "0214", "PANTONE": "354"}, {"Nº": "0215", "PANTONE": "black 5"}, {"Nº": "0216", "PANTONE": "555"}, {"Nº": "0217", "PANTONE": "144"}, {"Nº": "0218", "PANTONE": "702 silvoso"}, {"Nº": "0219", "PANTONE": "casca wine laranja"}, {"Nº": "0220", "PANTONE": "3292 silvoso"}, {"Nº": "0221", "PANTONE": "blend vermelho"}, {"Nº": "0222", "PANTONE": "blend laranja"}, {"Nº": "0223", "PANTONE": "367"}, {"Nº": "0224", "PANTONE": "7413"}, {"Nº": "0225", "PANTONE": "490"}, {"Nº": "0226", "PANTONE": "azul andilbie c. alonso"}, {"Nº": "0227", "PANTONE": "bege claro rose"}, {"Nº": "0228", "PANTONE": "468 u quinta cuca"}, {"Nº": "0229", "PANTONE": "3302 quinta cuca"}, {"Nº": "0230", "PANTONE": "7477 u"}, {"Nº": "0231", "PANTONE": "205 quintela"}, {"Nº": "0232", "PANTONE": "303"}, {"Nº": "0233", "PANTONE": "476"}, {"Nº": "0234", "PANTONE": "194"}, {"Nº": "0235", "PANTONE": "preto pinhal da torre"}, {"Nº": "0236", "PANTONE": "3308u"}, {"Nº": "0237", "PANTONE": "581u"}, {"Nº": "0238", "PANTONE": "871 Silva Salgado"}, {"Nº": "0239", "PANTONE": "bordeaux qt. melgaço"}, {"Nº": "0240", "PANTONE": "6016 c"}, {"Nº": "0241", "PANTONE": "37.8 c"}, {"Nº": "0242", "PANTONE": "195"}, {"Nº": "0243", "PANTONE": "646"}, {"Nº": "0244", "PANTONE": "539"}, {"Nº": "0245", "PANTONE": "1225"}, {"Nº": "0246", "PANTONE": "2254"}, {"Nº": "0247", "PANTONE": "419"}, {"Nº": "0248", "PANTONE": "329"}, {"Nº": "0249", "PANTONE": "286u u"}, {"Nº": "0250", "PANTONE": "1675"}, {"Nº": "0251", "PANTONE": "1655"}, {"Nº": "0252", "PANTONE": "1423 c"}, {"Nº": "0253", "PANTONE": "504"}, {"Nº": "0254", "PANTONE": "4012"}, {"Nº": "0255", "PANTONE": "8303"}, {"Nº": "0256", "PANTONE": "Cinza lima smith"}, {"Nº": "0257", "PANTONE": "vermelho adega leões"}, {"Nº": "0258", "PANTONE": "7743 caves campelo"}, {"Nº": "0259", "PANTONE": "1905"}, {"Nº": "0260", "PANTONE": "7472 u qt. pacheca"}, {"Nº": "0261", "PANTONE": "432u"}, {"Nº": "0262", "PANTONE": "368"}, {"Nº": "0263", "PANTONE": "288"}, {"Nº": "0264", "PANTONE": "bege caves casalinho"}, {"Nº": "0265", "PANTONE": "castanho caves casalinho"}, {"Nº": "0266", "PANTONE": "castanho quebra nozes"}, {"Nº": "0267", "PANTONE": "Rosa Quebra Nozes"}, {"Nº": "0268", "PANTONE": "Vermelho qt. romaneira"}, {"Nº": "0269", "PANTONE": "cinza 374"}, {"Nº": "0270", "PANTONE": "574"}, {"Nº": "0271", "PANTONE": "322"}, {"Nº": "0272", "PANTONE": "325"}, {"Nº": "0273", "PANTONE": "382"}, {"Nº": "0274", "PANTONE": "486"}, {"Nº": "0275", "PANTONE": "240"}, {"Nº": "0276", "PANTONE": "270"}, {"Nº": "0277", "PANTONE": "7519"}, {"Nº": "0278", "PANTONE": "Cinza Graça Real"}, {"Nº": "0279", "PANTONE": "478 Garça Real"}, {"Nº": "0280", "PANTONE": "453"}, {"Nº": "0281", "PANTONE": "creme fita preta"}, {"Nº": "0282", "PANTONE": "551 fita preta"}, {"Nº": "0283", "PANTONE": "fundo euro pacifico"}, {"Nº": "0284", "PANTONE": "7458"}, {"Nº": "0285", "PANTONE": "5544"}, {"Nº": "0286", "PANTONE": "cinza enc. guadiana vilares"}, {"Nº": "0287", "PANTONE": "Black 5"}, {"Nº": "0288", "PANTONE": "1525"}, {"Nº": "0289", "PANTONE": "8962"}, {"Nº": "0290", "PANTONE": "7746"}, {"Nº": "0291", "PANTONE": "3425"}, {"Nº": "0292", "PANTONE": "164"}, {"Nº": "0293", "PANTONE": "728"}, {"Nº": "0294", "PANTONE": "cool gray 6"}, {"Nº": "0295", "PANTONE": "10368"}, {"Nº": "0296", "PANTONE": "8505 metal"}, {"Nº": "0297", "PANTONE": "377"}, {"Nº": "0298", "PANTONE": "1205"}, {"Nº": "0299", "PANTONE": "170"}, {"Nº": "0300", "PANTONE": "389"}, {"Nº": "0301", "PANTONE": "717 C"}, {"Nº": "0302", "PANTONE": "497"}, {"Nº": "0303", "PANTONE": "302"}, {"Nº": "0304", "PANTONE": "7627"}, {"Nº": "0305", "PANTONE": "5605"}, {"Nº": "0306", "PANTONE": "2322"}, {"Nº": "0307", "PANTONE": "fundo principal"}, {"Nº": "0308", "PANTONE": "483"}, {"Nº": "0309", "PANTONE": "5797"}, {"Nº": "0310", "PANTONE": "warm gray 11"}, {"Nº": "0311", "PANTONE": "392"}, {"Nº": "0312", "PANTONE": "black 6"}, {"Nº": "0313", "PANTONE": "104c"}, {"Nº": "0314", "PANTONE": "723 C"}, {"Nº": "0315", "PANTONE": "vermelho metal pacheca"}, {"Nº": "0316", "PANTONE": "Azul Pacheca Metalizado"}, {"Nº": "0317", "PANTONE": "laranja pata burca"}, {"Nº": "0318", "PANTONE": "tojeira bordeaux"}, {"Nº": "0319", "PANTONE": "azul pacheca n metal"}, {"Nº": "0320", "PANTONE": "372"}, {"Nº": "0321", "PANTONE": "verde vivid foods"}, {"Nº": "0322", "PANTONE": "226 abadia rose"}, {"Nº": "0323", "PANTONE": "499 rose vinhão"}, {"Nº": "0324", "PANTONE": "55/u touriga"}, {"Nº": "0325", "PANTONE": "Vermelho pinhal da torre B.T 300 - W.Red - 222 - Rub.R - 222 - Ama - 330 - Preto - 200"}, {"Nº": "0326", "PANTONE": "bege pinhal da torre"}, {"Nº": "0327", "PANTONE": "200 Global Wines"}, {"Nº": "0328", "PANTONE": "376"}, {"Nº": "0329", "PANTONE": "7635"}, {"Nº": "0330", "PANTONE": "1765"}, {"Nº": "0331", "PANTONE": "209"}, {"Nº": "0332", "PANTONE": "1205"}, {"Nº": "0333", "PANTONE": "433"}, {"Nº": "0334", "PANTONE": "7608"}, {"Nº": "0335", "PANTONE": "7412"}, {"Nº": "0336", "PANTONE": "2141"}, {"Nº": "0337", "PANTONE": "7454"}, {"Nº": "0338", "PANTONE": "5483"}, {"Nº": "0339", "PANTONE": "124"}, {"Nº": "0340", "PANTONE": "7669"}, {"Nº": "0341", "PANTONE": "7475"}, {"Nº": "0342", "PANTONE": "7427"}, {"Nº": "0343", "PANTONE": "7535"}, {"Nº": "0344", "PANTONE": "376"}, {"Nº": "0345", "PANTONE": "1788"}, {"Nº": "0346", "PANTONE": "7433"}, {"Nº": "0347", "PANTONE": "337 higiguima"}, {"Nº": "0348", "PANTONE": "338 higiguima"}, {"Nº": "0349", "PANTONE": "Castanho Aneto"}, {"Nº": "0350", "PANTONE": "Verde escola Fermil"}, {"Nº": "0351", "PANTONE": "Vermelho escola Fermil"}, {"Nº": "0352", "PANTONE": "Cinza escola Fermil"}, {"Nº": "0353", "PANTONE": "rosa solcas bouro"}, {"Nº": "0354", "PANTONE": "2294"}, {"Nº": "0355", "PANTONE": "192"}, {"Nº": "0356", "PANTONE": "verde pinhal da torre"}, {"Nº": "0357", "PANTONE": "ouro + prata"}, {"Nº": "0358", "PANTONE": "2247 pinhal da torre"}, {"Nº": "0359", "PANTONE": "2265 pinhal da torre"}, {"Nº": "0360", "PANTONE": "7599 u"}, {"Nº": "0361", "PANTONE": "3245"}, {"Nº": "0362", "PANTONE": "205"}, {"Nº": "0363", "PANTONE": "9043"}, {"Nº": "0364", "PANTONE": "2955"}, {"Nº": "0365", "PANTONE": "1935"}, {"Nº": "0366", "PANTONE": "5875 C"}, {"Nº": "0367", "PANTONE": "1797 pinhal da torre"}, {"Nº": "0368", "PANTONE": "creme regiões unidas"}, {"Nº": "0369", "PANTONE": "654"}, {"Nº": "0370", "PANTONE": "2905"}, {"Nº": "0371", "PANTONE": "347"}, {"Nº": "0372", "PANTONE": "213"}, {"Nº": "0373", "PANTONE": "267"}, {"Nº": "0374", "PANTONE": "rosa aneto tinto"}, {"Nº": "0375", "PANTONE": "laranja vivid foods"}, {"Nº": "0376", "PANTONE": "quinta da pedra palmeira"}, {"Nº": "0377", "PANTONE": "187 C"}, {"Nº": "0378", "PANTONE": "7455"}, {"Nº": "0379", "PANTONE": "374 vivid foods"}, {"Nº": "0380", "PANTONE": "9043 u"}, {"Nº": "0381", "PANTONE": "7421 u"}, {"Nº": "0382", "PANTONE": "3985 C"}, {"Nº": "0383", "PANTONE": "azul vivid foods bilinhos"}, {"Nº": "0384", "PANTONE": "aneto tinto"}, {"Nº": "0385", "PANTONE": "166"}, {"Nº": "0386", "PANTONE": "186"}, {"Nº": "0387", "PANTONE": "124"}, {"Nº": "0388", "PANTONE": "cool gray 8c"}, {"Nº": "0389", "PANTONE": "7492 c"}, {"Nº": "0390", "PANTONE": "2715"}, {"Nº": "0391", "PANTONE": "5425 guadiana"}, {"Nº": "0392", "PANTONE": "7527 pinhal da torre"}, {"Nº": "0393", "PANTONE": "7405"}, {"Nº": "0394", "PANTONE": "warm gray 11"}, {"Nº": "0395", "PANTONE": "2241"}, {"Nº": "0396", "PANTONE": "336"}, {"Nº": "0397", "PANTONE": "169 terrina"}, {"Nº": "0398", "PANTONE": "2029 terrina"}, {"Nº": "0399", "PANTONE": "2665 terrina"}, {"Nº": "0400", "PANTONE": "2645 terrina"}, {"Nº": "0401", "PANTONE": "5585"}, {"Nº": "0402", "PANTONE": "622 u"}, {"Nº": "0403", "PANTONE": "187"}, {"Nº": "0404", "PANTONE": "7690"}, {"Nº": "0405", "PANTONE": "preto emoport"}, {"Nº": "0406", "PANTONE": "550"}, {"Nº": "0407", "PANTONE": "626"}, {"Nº": "0408", "PANTONE": "bege região unidos"}, {"Nº": "0409", "PANTONE": "116 u"}, {"Nº": "0410", "PANTONE": "3135"}, {"Nº": "0411", "PANTONE": "289"}, {"Nº": "0412", "PANTONE": "9064"}, {"Nº": "0413", "PANTONE": "540"}, {"Nº": "0414", "PANTONE": "128"}, {"Nº": "0415", "PANTONE": "110"}, {"Nº": "0416", "PANTONE": "187 u"}, {"Nº": "0417", "PANTONE": "274 C"}, {"Nº": "0418", "PANTONE": "vermelho caixilho guadiana"}, {"Nº": "0419", "PANTONE": "678"}, {"Nº": "0420", "PANTONE": "218"}, {"Nº": "0421", "PANTONE": "493"}, {"Nº": "0422", "PANTONE": "warm gray 4"}, {"Nº": "0423", "PANTONE": "7495"}, {"Nº": "0424", "PANTONE": "8385"}, {"Nº": "0425", "PANTONE": "650"}, {"Nº": "0426", "PANTONE": "293"}, {"Nº": "0427", "PANTONE": "7522"}, {"Nº": "0428", "PANTONE": "3252"}, {"Nº": "0429", "PANTONE": "7401"}, {"Nº": "0430", "PANTONE": "8283"}, {"Nº": "0431", "PANTONE": "X 24-9 X"}, {"Nº": "0432", "PANTONE": "432"}, {"Nº": "0433", "PANTONE": "381 u"}, {"Nº": "0434", "PANTONE": "519u"}, {"Nº": "0435", "PANTONE": "7465 manual costa e filhos"}, {"Nº": "0436", "PANTONE": "211"}, {"Nº": "0437", "PANTONE": "718"}, {"Nº": "0438", "PANTONE": "2623"}, {"Nº": "0439", "PANTONE": "305"}, {"Nº": "0440", "PANTONE": "Cinza QT. Cesta"}, {"Nº": "0441", "PANTONE": "2006"}, {"Nº": "0442", "PANTONE": "5405"}, {"Nº": "0443", "PANTONE": "5425"}, {"Nº": "0444", "PANTONE": "5487"}, {"Nº": "0445", "PANTONE": "5497"}, {"Nº": "0446", "PANTONE": "7632"}, {"Nº": "0447", "PANTONE": "7430"}, {"Nº": "0448", "PANTONE": "4995- Fundo"}, {"Nº": "0449", "PANTONE": "505"}, {"Nº": "0450", "PANTONE": "471"}, {"Nº": "0451", "PANTONE": "10353"}, {"Nº": "0452", "PANTONE": "0000"}, {"Nº": "0453", "PANTONE": "1505"}, {"Nº": "0454", "PANTONE": "0000"}, {"Nº": "0455", "PANTONE": "8803"}, {"Nº": "0456", "PANTONE": "321"}, {"Nº": "0457", "PANTONE": "7466"}, {"Nº": "0458", "PANTONE": "471"}, {"Nº": "0459", "PANTONE": "228u Cortiça"}, {"Nº": "0460", "PANTONE": "228 c"}, {"Nº": "0461", "PANTONE": "228 u. mb"}, {"Nº": "0462", "PANTONE": "1495"}, {"Nº": "0463", "PANTONE": "2345"}, {"Nº": "0464", "PANTONE": "569"}, {"Nº": "0465", "PANTONE": "fundo Bege Grenache Pinhal da Torre"}, {"Nº": "0466", "PANTONE": "europacifico aldi"}, {"Nº": "0467", "PANTONE": "0000"}, {"Nº": "0468", "PANTONE": "7664"}, {"Nº": "0469", "PANTONE": "verde aguão"}, {"Nº": "0470", "PANTONE": "687 regiões unidas"}, {"Nº": "0471", "PANTONE": "1235 u"}, {"Nº": "0472", "PANTONE": "0000"}, {"Nº": "0473", "PANTONE": "279 u"}, {"Nº": "0474", "PANTONE": "647 guadiana"}, {"Nº": "0475", "PANTONE": "5763 guadiana"}, {"Nº": "0476", "PANTONE": "1925"}, {"Nº": "0477", "PANTONE": "7482"}, {"Nº": "0478", "PANTONE": "verde terra antiga"}, {"Nº": "0479", "PANTONE": "verde terra antiga"}, {"Nº": "0480", "PANTONE": "492"}, {"Nº": "0481", "PANTONE": "109"}, {"Nº": "0482", "PANTONE": "vermelho marcaxe"}, {"Nº": "0483", "PANTONE": "cinza marcaxe"}, {"Nº": "0484", "PANTONE": "657 c"}, {"Nº": "0485", "PANTONE": "2995 c"}, {"Nº": "0486", "PANTONE": "446c"}, {"Nº": "0487", "PANTONE": "130 u pinhal da torre"}, {"Nº": "0488", "PANTONE": "rosa aneto"}, {"Nº": "0489", "PANTONE": "368"}, {"Nº": "0490", "PANTONE": "159 regiões unidas"}, {"Nº": "0491", "PANTONE": "Amarelo arrepiado"}, {"Nº": "0492", "PANTONE": "7482"}, {"Nº": "0493", "PANTONE": "cinza miramontes 402"}, {"Nº": "0494", "PANTONE": "fundo azones wines"}, {"Nº": "0495", "PANTONE": "412 u cortiça"}, {"Nº": "0496", "PANTONE": "468 u cortiça"}, {"Nº": "0497", "PANTONE": "7583"}, {"Nº": "0498", "PANTONE": "261"}, {"Nº": "0499", "PANTONE": "201 torre palma"}, {"Nº": "0500", "PANTONE": "0000"}, {"Nº": "0501", "PANTONE": "484"}, {"Nº": "0502", "PANTONE": "2955"}, {"Nº": "0503", "PANTONE": "561 quinta melgaço"}, {"Nº": "0504", "PANTONE": "564 quinta melgaço"}, {"Nº": "0505", "PANTONE": "bege casca wines"}, {"Nº": "0506", "PANTONE": "vermelho casca wines"}, {"Nº": "0507", "PANTONE": "azul casca wines"}, {"Nº": "0508", "PANTONE": "227"}, {"Nº": "0509", "PANTONE": "509"}, {"Nº": "0510", "PANTONE": "terrinha azul roda"}, {"Nº": "0511", "PANTONE": "Prata casa algar"}, {"Nº": "0512", "PANTONE": "0000"}, {"Nº": "0513", "PANTONE": "Azul dão Santar"}, {"Nº": "0514", "PANTONE": "193 socalcos bouro"}, {"Nº": "0515", "PANTONE": "0000"}, {"Nº": "0516", "PANTONE": "2216 socaldos bouro"}, {"Nº": "0517", "PANTONE": "672"}, {"Nº": "0518", "PANTONE": "0000"}, {"Nº": "0519", "PANTONE": "0000"}, {"Nº": "0520", "PANTONE": "1915 c"}, {"Nº": "0521", "PANTONE": "141 c"}, {"Nº": "0522", "PANTONE": "365 pacheca"}, {"Nº": "0523", "PANTONE": "prata pacheca"}, {"Nº": "0524", "PANTONE": "castanho 2329 pacheca"}, {"Nº": "0525", "PANTONE": "7494"}, {"Nº": "0526", "PANTONE": "cinza cortiça"}, {"Nº": "0527", "PANTONE": "8640 torre palma"}, {"Nº": "0528", "PANTONE": "559 u"}, {"Nº": "0529", "PANTONE": "310 u"}, {"Nº": "0530", "PANTONE": "1535 u"}, {"Nº": "0531", "PANTONE": "324 circulo terrina"}, {"Nº": "0532", "PANTONE": "383"}, {"Nº": "0533", "PANTONE": "2330uu"}, {"Nº": "0534", "PANTONE": "0000"}, {"Nº": "0535", "PANTONE": "263 u mainova"}, {"Nº": "0536", "PANTONE": "7521u mainova"}, {"Nº": "0537", "PANTONE": "727 pinhal da torre"}, {"Nº": "0538", "PANTONE": "0000"}, {"Nº": "0539", "PANTONE": "2267 pinhal torre"}, {"Nº": "0540", "PANTONE": "7525"}, {"Nº": "0541", "PANTONE": "439 - Castanho  - Qt. Melgaço Y - 30 G - 295 - W.R - 175 - P - 60 -"}, {"Nº": "0542", "PANTONE": "5655"}, {"Nº": "0543", "PANTONE": "5015"}, {"Nº": "0544", "PANTONE": "2429"}, {"Nº": "0545", "PANTONE": "486 Pinhal Torre"}, {"Nº": "0546", "PANTONE": "3258u"}, {"Nº": "0547", "PANTONE": "421u"}, {"Nº": "0548", "PANTONE": "3500"}, {"Nº": "0549", "PANTONE": "2301"}, {"Nº": "0550", "PANTONE": "7563"}, {"Nº": "0551", "PANTONE": "3517"}, {"Nº": "0552", "PANTONE": "190 rosa tojeira"}, {"Nº": "0553", "PANTONE": "0000"}, {"Nº": "0554", "PANTONE": "0000"}, {"Nº": "0555", "PANTONE": "verde pena valle"}, {"Nº": "0556", "PANTONE": "laranja guadiana"}, {"Nº": "0557", "PANTONE": "vermelho guadiana"}, {"Nº": "0558", "PANTONE": "bordeaux guadiana"}, {"Nº": "0559", "PANTONE": "3414 pegadinha"}, {"Nº": "0560", "PANTONE": "444"}, {"Nº": "0561", "PANTONE": "Azul Frijabel"}, {"Nº": "0562", "PANTONE": "7508"}, {"Nº": "0563", "PANTONE": "Creme Torre Palma"}, {"Nº": "0564", "PANTONE": "Prata Afinado"}, {"Nº": "0565", "PANTONE": "380"}, {"Nº": "0566", "PANTONE": "7767"}, {"Nº": "0567", "PANTONE": "7717"}, {"Nº": "0568", "PANTONE": "197"}, {"Nº": "0569", "PANTONE": "406"}, {"Nº": "0570", "PANTONE": "2035 vinha da fonte"}, {"Nº": "0571", "PANTONE": "bordeaux vila real"}, {"Nº": "0572", "PANTONE": "verde vila real"}, {"Nº": "0573", "PANTONE": "0000"}, {"Nº": "0574", "PANTONE": "7453"}, {"Nº": "0575", "PANTONE": "701"}, {"Nº": "0576", "PANTONE": "1945 - Y - 40 W.Red - 111 Rub. Red - 111 Preto - 60"}, {"Nº": "0577", "PANTONE": "bordeaux maria valente"}, {"Nº": "0578", "PANTONE": "verde maria valente"}, {"Nº": "0579", "PANTONE": "558"}, {"Nº": "0580", "PANTONE": "4635"}, {"Nº": "0581", "PANTONE": "622"}, {"Nº": "0582", "PANTONE": "228 u"}, {"Nº": "0583", "PANTONE": "7613"}, {"Nº": "0584", "PANTONE": "rosa global wines gr"}, {"Nº": "0585", "PANTONE": "2755"}, {"Nº": "0586", "PANTONE": "701 fancy stage"}, {"Nº": "0587", "PANTONE": "5757"}, {"Nº": "0588", "PANTONE": "116"}, {"Nº": "0589", "PANTONE": "7427 tojeira"}, {"Nº": "0590", "PANTONE": "309 u"}, {"Nº": "0591", "PANTONE": "7416 guadiana"}, {"Nº": "0592", "PANTONE": "7753 guadiana"}, {"Nº": "0593", "PANTONE": "silvoso 329"}, {"Nº": "0594", "PANTONE": "558"}, {"Nº": "0595", "PANTONE": "152 attis bodegas"}, {"Nº": "0596", "PANTONE": "7501 attis bodegas"}, {"Nº": "0597", "PANTONE": "199 attis bodegas"}, {"Nº": "0598", "PANTONE": "7495 attis bodegas"}, {"Nº": "0599", "PANTONE": "bege lousavinhos"}, {"Nº": "0600", "PANTONE": "690"}, {"Nº": "0601", "PANTONE": "307"}, {"Nº": "0602", "PANTONE": "2091 helena lobo reserva"}, {"Nº": "0603", "PANTONE": "7670 helena lobo reserva"}, {"Nº": "0604", "PANTONE": "2705 helena lobo reserva"}, {"Nº": "0605", "PANTONE": "2705 helena lobo reserva"}, {"Nº": "0606", "PANTONE": "2755 helena lobo reserva"}, {"Nº": "0607", "PANTONE": "2179"}, {"Nº": "0608", "PANTONE": "7468 regiões unidas"}, {"Nº": "0609", "PANTONE": "7489 Região Unidas"}, {"Nº": "0610", "PANTONE": "7546"}, {"Nº": "0611", "PANTONE": "312"}, {"Nº": "0612", "PANTONE": "109"}, {"Nº": "0613", "PANTONE": "2726"}, {"Nº": "0614", "PANTONE": "201 PM Wines"}, {"Nº": "0615", "PANTONE": "Verde PM Wines"}, {"Nº": "0616", "PANTONE": "1255 Quinta Cuca"}, {"Nº": "0617", "PANTONE": "152 Quinta Cuca"}, {"Nº": "0618", "PANTONE": "1797 Quinta Cuca"}, {"Nº": "0619", "PANTONE": "2007u Pacheca"}, {"Nº": "0620", "PANTONE": "2030u Pacheca"}, {"Nº": "0621", "PANTONE": "5773u u pacheca"}, {"Nº": "0622", "PANTONE": "7621u pacheca"}, {"Nº": "0623", "PANTONE": "7420u Pacheca"}, {"Nº": "0624", "PANTONE": "138 u pacheca"}, {"Nº": "0625", "PANTONE": "7416 u pacheca"}, {"Nº": "0626", "PANTONE": "315 u pacheca"}, {"Nº": "0627", "PANTONE": "222 u pacheca"}, {"Nº": "0628", "PANTONE": "5753u"}, {"Nº": "0629", "PANTONE": "7403 Paparazzi"}, {"Nº": "0630", "PANTONE": "0000"}, {"Nº": "0631", "PANTONE": "318"}, {"Nº": "0632", "PANTONE": "2352"}, {"Nº": "0633", "PANTONE": "2344"}, {"Nº": "0634", "PANTONE": "354 Paparazzi"}, {"Nº": "0635", "PANTONE": "Verde Paparazzi"}, {"Nº": "0636", "PANTONE": "188"}, {"Nº": "0637", "PANTONE": "bordeaux aguião"}, {"Nº": "0638", "PANTONE": "castanho moreira picard"}, {"Nº": "0639", "PANTONE": "azul moreira picard"}, {"Nº": "0640", "PANTONE": "black7 u"}, {"Nº": "0641", "PANTONE": "bright red"}, {"Nº": "0642", "PANTONE": "575"}, {"Nº": "0643", "PANTONE": "\"2LATAS\" Vermelho cabriz / Azul Arrepiado"}, {"Nº": "0644", "PANTONE": "164 terrina Massa"}, {"Nº": "0645", "PANTONE": "164 terrina Rede"}, {"Nº": "0646", "PANTONE": "Azul terrina Massa"}, {"Nº": "0647", "PANTONE": "Azul Terrina Rede"}, {"Nº": "0648", "PANTONE": "124"}, {"Nº": "0649", "PANTONE": "1265"}, {"Nº": "0650", "PANTONE": "Azul claro Global Wines"}, {"Nº": "0651", "PANTONE": "Azul escuro Global Wines "}, {"Nº": "0652", "PANTONE": "Azul Claro Global Wines CR"}, {"Nº": "0653", "PANTONE": "7447"}, {"Nº": "0654", "PANTONE": "Laranja Adega 23"}, {"Nº": "0655", "PANTONE": "Cinza Adega 23"}, {"Nº": "0656", "PANTONE": "2423"}, {"Nº": "0657", "PANTONE": "JSP 227 Quininha Vinhão"}, {"Nº": "0658", "PANTONE": "7407"}, {"Nº": "0659", "PANTONE": "238 Manuel Costa e Filhos"}, {"Nº": "0660", "PANTONE": "491 Garça Real"}, {"Nº": "0661", "PANTONE": "7548 "}, {"Nº": "0662", "PANTONE": "\"2 LATAS\" P.7549 / P.112"}, {"Nº": "0663", "PANTONE": "308 mainova"}, {"Nº": "0664", "PANTONE": "7415"}, {"Nº": "0665", "PANTONE": "1788"}, {"Nº": "0666", "PANTONE": "464"}, {"Nº": "0667", "PANTONE": "1807"}, {"Nº": "0668", "PANTONE": "7416"}, {"Nº": "0669", "PANTONE": "475"}, {"Nº": "0670", "PANTONE": "194 u"}, {"Nº": "0671", "PANTONE": "350 Manteigaria Data Lebel"}, {"Nº": "0672", "PANTONE": "281"}, {"Nº": "0673", "PANTONE": "215u"}, {"Nº": "0674", "PANTONE": "179"}, {"Nº": "0675", "PANTONE": "7620"}, {"Nº": "0676", "PANTONE": "312 u"}, {"Nº": "0677", "PANTONE": "181 u"}, {"Nº": "0678", "PANTONE": "376"}, {"Nº": "0679", "PANTONE": "bege attis bodegas"}, {"Nº": "0680", "PANTONE": "azul attis bodegas"}, {"Nº": "0681", "PANTONE": "vermelho attis bodegas"}, {"Nº": "0682", "PANTONE": "verde attis bodegas"}, {"Nº": "0683", "PANTONE": "7406 v. sousa"}, {"Nº": "0684", "PANTONE": "0000"}, {"Nº": "0685", "PANTONE": "5330"}, {"Nº": "0686", "PANTONE": "7404"}, {"Nº": "0687", "PANTONE": "Bege Vimoking"}, {"Nº": "0688", "PANTONE": "Cinza Vimoking"}, {"Nº": "0689", "PANTONE": "Bege Arrepiado"}, {"Nº": "0690", "PANTONE": "5757"}, {"Nº": "0691", "PANTONE": "196u"}, {"Nº": "0692", "PANTONE": "7721"}, {"Nº": "0693", "PANTONE": "1905 Silva Salgado"}, {"Nº": "0694", "PANTONE": "7703 Silva Salgado"}, {"Nº": "0695", "PANTONE": "0000"}, {"Nº": "0696", "PANTONE": "200 C"}, {"Nº": "0697", "PANTONE": "2757 Silva Salgado CR"}, {"Nº": "0698", "PANTONE": "Laranja caminhos cruzados"}, {"Nº": "0699", "PANTONE": "Vermelho caminhos cruzados"}, {"Nº": "0700", "PANTONE": "Verde Caminhos cruzados"}, {"Nº": "0701", "PANTONE": "Castanho Caminhos cruzados"}, {"Nº": "0702", "PANTONE": "151"}, {"Nº": "0703", "PANTONE": "375"}, {"Nº": "0704", "PANTONE": "526"}, {"Nº": "0705", "PANTONE": "bege sexy fita preta"}, {"Nº": "0706", "PANTONE": "verde sexy fita preta"}, {"Nº": "0707", "PANTONE": "300 barbeito"}, {"Nº": "0708", "PANTONE": "1795 barbeito ***Casa de Santar Dão ( verm)***"}, {"Nº": "0709", "PANTONE": "348 german rodriguez"}, {"Nº": "0710", "PANTONE": "fundo jmf enc. capela"}, {"Nº": "0711", "PANTONE": "277"}, {"Nº": "0712", "PANTONE": "384"}, {"Nº": "0713", "PANTONE": "377verde mainova"}, {"Nº": "0714", "PANTONE": "vermelho mainova"}, {"Nº": "0715", "PANTONE": "418"}, {"Nº": "0716", "PANTONE": "447"}, {"Nº": "0717", "PANTONE": "laranja arrepiado"}, {"Nº": "0718", "PANTONE": "2146"}, {"Nº": "0719", "PANTONE": "0000"}, {"Nº": "0720", "PANTONE": "7542"}, {"Nº": "0721", "PANTONE": "350 cp"}, {"Nº": "0722", "PANTONE": "361 cp"}, {"Nº": "0723", "PANTONE": "7730 cp"}, {"Nº": "0724", "PANTONE": "302"}, {"Nº": "0725", "PANTONE": "00000"}, {"Nº": "0726", "PANTONE": "Rosa Porminho"}, {"Nº": "0727", "PANTONE": "Verde Escuro Porminho"}, {"Nº": "0728", "PANTONE": "Laranja Primo Pepe"}, {"Nº": "0729", "PANTONE": "4685u Fita Preta"}, {"Nº": "0730", "PANTONE": "21290u Arrochela"}, {"Nº": "0731", "PANTONE": "0000"}, {"Nº": "0732", "PANTONE": "0000"}, {"Nº": "0733", "PANTONE": "Cool Gray 7"}, {"Nº": "0734", "PANTONE": "201 Carlos Alonso"}, {"Nº": "0735", "PANTONE": "Bege Carlos Alonso"}, {"Nº": "0736", "PANTONE": "700c"}, {"Nº": "0737", "PANTONE": "7483"}, {"Nº": "0738", "PANTONE": "7755"}, {"Nº": "0739", "PANTONE": "7542 Fancystage"}, {"Nº": "0740", "PANTONE": "7724 Fancystage"}, {"Nº": "0741", "PANTONE": "2625 Fanystage"}, {"Nº": "0742", "PANTONE": "8025"}, {"Nº": "0743", "PANTONE": "8640"}, {"Nº": "0744", "PANTONE": "7713 Fancystage"}, {"Nº": "0745", "PANTONE": "0000"}, {"Nº": "0746", "PANTONE": "158"}, {"Nº": "0747", "PANTONE": "541"}, {"Nº": "0748", "PANTONE": "504"}, {"Nº": "0749", "PANTONE": "674"}, {"Nº": "0750", "PANTONE": "2019 Aphrus Wine"}, {"Nº": "0751", "PANTONE": "7745"}, {"Nº": "0752", "PANTONE": "0000"}, {"Nº": "0753", "PANTONE": "5595u"}, {"Nº": "0754", "PANTONE": "Azul caveira CR Silva salga"}, {"Nº": "0755", "PANTONE": "Rosa caveira cr Silva salga"}, {"Nº": "0756", "PANTONE": "7733 compal"}, {"Nº": "0757", "PANTONE": "azul escuro pacheca"}, {"Nº": "0758", "PANTONE": "109-13 Black Pig - P.109-13c T.W - 500 C - 260 M - 60"}, {"Nº": "0759", "PANTONE": "0000"}, {"Nº": "0760", "PANTONE": "2335"}, {"Nº": "0761", "PANTONE": "0000"}, {"Nº": "0762", "PANTONE": "0000"}, {"Nº": "0763", "PANTONE": "7605"}, {"Nº": "0764", "PANTONE": "540 Arrepiado "}, {"Nº": "0765", "PANTONE": "2006 qt Ortigão"}, {"Nº": "0766", "PANTONE": "Rosa Fita Preta"}, {"Nº": "0767", "PANTONE": "229 Lopes Pereira"}, {"Nº": "0768", "PANTONE": "Laranja lopes pereira"}, {"Nº": "0769", "PANTONE": "Verde Lopes Pereira"}, {"Nº": "0770", "PANTONE": "304 pinhal torre"}, {"Nº": "0771", "PANTONE": "709 Pinhal Torre"}, {"Nº": "0772", "PANTONE": "Verde Porminho"}, {"Nº": "0773", "PANTONE": "Bordeaux Bernardo"}, {"Nº": "0774", "PANTONE": "1355 Quinta Da Cesta"}, {"Nº": "0775", "PANTONE": "Castanho Lopes Pereira"}, {"Nº": "0776", "PANTONE": "34-16c"}, {"Nº": "0777", "PANTONE": "Cool Gray 1"}, {"Nº": "0778", "PANTONE": "452u u"}, {"Nº": "0779", "PANTONE": "448u"}, {"Nº": "0780", "PANTONE": "0000"}, {"Nº": "0781", "PANTONE": "Laranja Casal Seara"}, {"Nº": "0782", "PANTONE": "rosa claro casa seara"}, {"Nº": "0783", "PANTONE": "rosa escuro casa seara"}, {"Nº": "0784", "PANTONE": "rosa cr casa seara"}, {"Nº": "0785", "PANTONE": "azul cr casa seara"}, {"Nº": "0786", "PANTONE": "azul escuro casa seara"}, {"Nº": "0787", "PANTONE": "azul claro casa seara"}, {"Nº": "0788", "PANTONE": "cinza bch barom"}, {"Nº": "0789", "PANTONE": "397"}, {"Nº": "0790", "PANTONE": "0000"}, {"Nº": "0791", "PANTONE": "bege vivid foods 726"}, {"Nº": "0792", "PANTONE": "1795 vivid foods"}, {"Nº": "0793", "PANTONE": "2425"}, {"Nº": "0794", "PANTONE": "vermelho barbeito madeira"}, {"Nº": "0795", "PANTONE": "613 c"}, {"Nº": "0796", "PANTONE": "vermelho esteira"}, {"Nº": "0797", "PANTONE": "warm gray 10"}, {"Nº": "0798", "PANTONE": "2146"}, {"Nº": "0799", "PANTONE": "321 u"}, {"Nº": "0800", "PANTONE": "10141 u"}, {"Nº": "0801", "PANTONE": "Roxo Azeite"}, {"Nº": "0802", "PANTONE": "7735"}, {"Nº": "0803", "PANTONE": "10.349"}, {"Nº": "0804", "PANTONE": "laranja palacio douro"}, {"Nº": "0805", "PANTONE": "bordeaux Catita"}, {"Nº": "0806", "PANTONE": "202 Vieira Sousa"}, {"Nº": "0807", "PANTONE": "1945 vieira sousa"}, {"Nº": "0808", "PANTONE": "430 vieira sousa"}, {"Nº": "0809", "PANTONE": "350 vieira sousa"}, {"Nº": "0810", "PANTONE": "7700 vieira sousa"}, {"Nº": "0811", "PANTONE": "159 vieira sousa"}, {"Nº": "0812", "PANTONE": "314 vieira sousa"}, {"Nº": "0813", "PANTONE": "200 vieira sousa"}, {"Nº": "0814", "PANTONE": "7419 vieira sousa"}, {"Nº": "0815", "PANTONE": "Porto Reccuos 723"}, {"Nº": "0816", "PANTONE": "174"}, {"Nº": "0817", "PANTONE": "5523"}, {"Nº": "0818", "PANTONE": "rosa sexy fita preta"}, {"Nº": "0819", "PANTONE": "7458 mar ibérica"}, {"Nº": "0820", "PANTONE": "1375 mar ibérica"}, {"Nº": "0821", "PANTONE": "azul pinhal da torre"}, {"Nº": "0822", "PANTONE": "155 pinhal da torre"}, {"Nº": "0823", "PANTONE": "466 pinhal da torre"}, {"Nº": "0824", "PANTONE": "Bordeaux pinhal da torre"}, {"Nº": "0825", "PANTONE": "verde claro pinhal da torre"}, {"Nº": "0826", "PANTONE": "azul pinhal da torre"}, {"Nº": "0827", "PANTONE": "cinza pinhal da torre"}, {"Nº": "0828", "PANTONE": "bege pinhal da torre"}, {"Nº": "0829", "PANTONE": "108"}, {"Nº": "0830", "PANTONE": "bordeaux qt. do lombo"}, {"Nº": "0831", "PANTONE": "130"}, {"Nº": "0832", "PANTONE": "3252"}, {"Nº": "0833", "PANTONE": "rosa 191 arrochela"}, {"Nº": "0834", "PANTONE": "1525"}, {"Nº": "0835", "PANTONE": "7557"}, {"Nº": "0836", "PANTONE": "7470"}, {"Nº": "0837", "PANTONE": "613c"}, {"Nº": "0838", "PANTONE": "Bege Quinta Melgaço"}, {"Nº": "0839", "PANTONE": "7483 verde barbeito"}, {"Nº": "0840", "PANTONE": "3015 /Azul Barbeito"}, {"Nº": "0841", "PANTONE": "0000"}, {"Nº": "0842", "PANTONE": "107"}, {"Nº": "0843", "PANTONE": "fundo bege enc. guadiana"}, {"Nº": "0844", "PANTONE": "castanho enc. guadiana"}, {"Nº": "0845", "PANTONE": "azul vinho deste campelo"}, {"Nº": "0846", "PANTONE": "7575"}, {"Nº": "0847", "PANTONE": "p.539"}, {"Nº": "0848", "PANTONE": "7711"}, {"Nº": "0849", "PANTONE": "294"}, {"Nº": "0850", "PANTONE": "577"}, {"Nº": "0851", "PANTONE": "576"}, {"Nº": "0852", "PANTONE": "4515"}, {"Nº": "0853", "PANTONE": "7226"}, {"Nº": "0854", "PANTONE": "324 Pacheca"}, {"Nº": "0855", "PANTONE": "Bege 7499 Torre Palma"}, {"Nº": "0856", "PANTONE": "178"}, {"Nº": "0857", "PANTONE": "182"}, {"Nº": "0858", "PANTONE": "2478 grestel"}, {"Nº": "0859", "PANTONE": "7682 grestel"}, {"Nº": "0860", "PANTONE": "650 grestel"}, {"Nº": "0861", "PANTONE": "349 grestel"}, {"Nº": "0862", "PANTONE": "032 warm red"}, {"Nº": "0863", "PANTONE": "7604"}, {"Nº": "0864", "PANTONE": "7618"}, {"Nº": "0865", "PANTONE": "7527"}, {"Nº": "0866", "PANTONE": "5605"}, {"Nº": "0867", "PANTONE": "0000"}, {"Nº": "0868", "PANTONE": "0000"}, {"Nº": "0869", "PANTONE": "506 pacheca"}, {"Nº": "0870", "PANTONE": "cinza coelho melo wines"}, {"Nº": "0871", "PANTONE": "vermelho pacheca"}, {"Nº": "0872", "PANTONE": "verde pacheca"}, {"Nº": "0873", "PANTONE": "creme fita preta"}, {"Nº": "0874", "PANTONE": "verde claro real cave cedro"}, {"Nº": "0875", "PANTONE": "verde escuro real cave cedro"}, {"Nº": "0876", "PANTONE": "vermelho claro Cave Cedro cede"}, {"Nº": "0877", "PANTONE": "vermelho escuro Cave Cedro"}, {"Nº": "0878", "PANTONE": "bordeaux claro Cave Cedro"}, {"Nº": "0879", "PANTONE": "bordeaux escuro Cave Cedro"}, {"Nº": "0880", "PANTONE": "582"}, {"Nº": "0881", "PANTONE": "7530"}, {"Nº": "0882", "PANTONE": "2262"}, {"Nº": "0883", "PANTONE": "0000"}, {"Nº": "0884", "PANTONE": "0000"}, {"Nº": "0885", "PANTONE": "692 vieira sousa"}, {"Nº": "0886", "PANTONE": "179-13u saborinho"}, {"Nº": "0887", "PANTONE": "2427 vieira sousa"}, {"Nº": "0888", "PANTONE": "165"}, {"Nº": "0889", "PANTONE": "45-8u"}, {"Nº": "0890", "PANTONE": "1795"}, {"Nº": "0891", "PANTONE": "7575"}, {"Nº": "0892", "PANTONE": "verde aguião"}, {"Nº": "0893", "PANTONE": "bordeaux aguião"}, {"Nº": "0894", "PANTONE": "Roxo Lunyvan"}, {"Nº": "0895", "PANTONE": "cabriz"}, {"Nº": "0896", "PANTONE": "719"}, {"Nº": "0897", "PANTONE": "p.467 casa f. pequena"}, {"Nº": "0898", "PANTONE": "p.704 casa f. pequena"}, {"Nº": "0899", "PANTONE": "p.343 casa f. pequena"}, {"Nº": "0900", "PANTONE": "black u"}, {"Nº": "0901", "PANTONE": "0000"}, {"Nº": "0902", "PANTONE": "7579 barbeito"}, {"Nº": "0903", "PANTONE": "334"}, {"Nº": "0904", "PANTONE": "3298 lamares"}, {"Nº": "0905", "PANTONE": "9100 nora lamares"}, {"Nº": "0906", "PANTONE": "p7499 nua"}, {"Nº": "0907", "PANTONE": "p.65-1 c. silva nunes"}, {"Nº": "0908", "PANTONE": "1595"}, {"Nº": "0909", "PANTONE": "2213 azul vitavitis"}, {"Nº": "0910", "PANTONE": "702"}, {"Nº": "0911", "PANTONE": "1945 p.m.wines"}, {"Nº": "0912", "PANTONE": "vermelho margarida vasconc"}, {"Nº": "0913", "PANTONE": "p.9043"}, {"Nº": "0914", "PANTONE": "465"}, {"Nº": "0915", "PANTONE": "black 5 u"}, {"Nº": "0916", "PANTONE": "azul attis bodegas"}, {"Nº": "0917", "PANTONE": "206"}, {"Nº": "0918", "PANTONE": "7652 bordeaux quintela"}, {"Nº": "0919", "PANTONE": "p.209"}, {"Nº": "0920", "PANTONE": "1205 quintela screw"}, {"Nº": "0921", "PANTONE": "azul paparazi"}, {"Nº": "0922", "PANTONE": "verde paparazzi"}, {"Nº": "0923", "PANTONE": "vermelho paparazzi"}, {"Nº": "0924", "PANTONE": "bege camolas maios"}, {"Nº": "0925", "PANTONE": "rosa costa boal"}, {"Nº": "0926", "PANTONE": "azul costa boal"}, {"Nº": "0927", "PANTONE": "2212"}, {"Nº": "0928", "PANTONE": "2409 mainova"}, {"Nº": "0929", "PANTONE": "288 metro chef"}, {"Nº": "0930", "PANTONE": "Cinza Feitoria verde fundo feitor"}, {"Nº": "0931", "PANTONE": "verde fundo feitoria"}, {"Nº": "0932", "PANTONE": "verde claro feitoria"}, {"Nº": "0933", "PANTONE": "castanho feitoria"}, {"Nº": "0934", "PANTONE": "vermelho feitoria"}, {"Nº": "0935", "PANTONE": "laranja barbeito"}, {"Nº": "0936", "PANTONE": "7424"}, {"Nº": "0937", "PANTONE": "7489"}, {"Nº": "0938", "PANTONE": "362 labradores"}, {"Nº": "0939", "PANTONE": "7463 labradores"}, {"Nº": "0940", "PANTONE": "7409 u"}, {"Nº": "0941", "PANTONE": "299 u"}, {"Nº": "0942", "PANTONE": "339 u mainova"}, {"Nº": "0943", "PANTONE": "385 sa romaneira"}, {"Nº": "0944", "PANTONE": "319 silva salgado"}, {"Nº": "0945", "PANTONE": "495 silva salgado"}, {"Nº": "0946", "PANTONE": "191 silva salgado"}, {"Nº": "0947", "PANTONE": "320"}, {"Nº": "0948", "PANTONE": "7510 "}, {"Nº": "0949", "PANTONE": "0000"}, {"Nº": "0950", "PANTONE": "7420 u"}, {"Nº": "0951", "PANTONE": "warm gray lousavinhos"}, {"Nº": "0952", "PANTONE": "laranja winlords"}, {"Nº": "0953", "PANTONE": "p.284 winelords"}, {"Nº": "0954", "PANTONE": "714 laranja escuro winel"}, {"Nº": "0955", "PANTONE": "383 d. quininha"}, {"Nº": "0956", "PANTONE": "5815 torre palma"}, {"Nº": "0957", "PANTONE": "5035 torre palma"}, {"Nº": "0958", "PANTONE": "468 torre palma"}, {"Nº": "0959", "PANTONE": "487 adega maio"}, {"Nº": "0960", "PANTONE": "2161"}, {"Nº": "0961", "PANTONE": "707 jorge sousa"}, {"Nº": "0962", "PANTONE": "7760 jorge sousa"}, {"Nº": "0963", "PANTONE": "bege jodelho"}, {"Nº": "0964", "PANTONE": "verde alvarinho"}, {"Nº": "0965", "PANTONE": "383 ch.distribuição"}, {"Nº": "0966", "PANTONE": "170 svp"}, {"Nº": "0967", "PANTONE": "2035"}, {"Nº": "0968", "PANTONE": "9523"}, {"Nº": "0969", "PANTONE": "345 svp"}, {"Nº": "0970", "PANTONE": "110c barbeito"}, {"Nº": "0971", "PANTONE": "5503 svp"}, {"Nº": "0972", "PANTONE": "5783 svp"}, {"Nº": "0973", "PANTONE": "3135 svp"}, {"Nº": "0974", "PANTONE": "1635 svp"}, {"Nº": "0975", "PANTONE": "5645"}, {"Nº": "0976", "PANTONE": "Azul Aneio"}, {"Nº": "0977", "PANTONE": "175 Naide"}, {"Nº": "0978", "PANTONE": "190+Preto"}, {"Nº": "0979", "PANTONE": "1545"}, {"Nº": "0980", "PANTONE": "343"}, {"Nº": "0981", "PANTONE": "7594 "}, {"Nº": "0982", "PANTONE": "209"}, {"Nº": "0983", "PANTONE": "553"}, {"Nº": "0984", "PANTONE": "cinza.verissimo"}, {"Nº": "0985", "PANTONE": "bege claro verissimo"}, {"Nº": "0986", "PANTONE": "2244+verde esc. silvoso"}, {"Nº": "0987", "PANTONE": "2035vermelho silvoso"}, {"Nº": "0988", "PANTONE": "azul blend.pt"}, {"Nº": "0989", "PANTONE": "verde blend.pt"}, {"Nº": "0990", "PANTONE": "2227 cp demo fancystage"}, {"Nº": "0991", "PANTONE": "2102 cp purple fancystage"}, {"Nº": "0992", "PANTONE": "bordeaux blend.pt"}, {"Nº": "0993", "PANTONE": "amarelo pena valle"}, {"Nº": "0994", "PANTONE": "bege fita preta"}, {"Nº": "0995", "PANTONE": "ouro manual costa e filhos"}, {"Nº": "0996", "PANTONE": "Preto Tua Trego"}, {"Nº": "0997", "PANTONE": "Rosa Penalva"}, {"Nº": "0998", "PANTONE": "116 Casal dos Eidos"}, {"Nº": "0999", "PANTONE": "3556 Labradores"}, {"Nº": "1000", "PANTONE": "laranja fita preta"}, {"Nº": "1001", "PANTONE": "167 alvanhas alvarinho"}, {"Nº": "1002", "PANTONE": "1655"}, {"Nº": "1003", "PANTONE": "138 Barbeito"}, {"Nº": "1004", "PANTONE": "9142 Barbeito"}, {"Nº": "1005", "PANTONE": "Creme Coto Santana"}, {"Nº": "1006", "PANTONE": "535"}, {"Nº": "1007", "PANTONE": "560"}, {"Nº": "1008", "PANTONE": "Metalizado Bordeaux"}, {"Nº": "1009", "PANTONE": "875 Vieira Sousa"}, {"Nº": "1010", "PANTONE": "1795 Galian"}, {"Nº": "1011", "PANTONE": "2758 Galian"}, {"Nº": "1012", "PANTONE": "0000"}, {"Nº": "1013", "PANTONE": "716"}, {"Nº": "1014", "PANTONE": "cinza terra escolita"}, {"Nº": "1015", "PANTONE": "2407"}, {"Nº": "1016", "PANTONE": "8542"}, {"Nº": "1017", "PANTONE": "8382"}, {"Nº": "1018", "PANTONE": "8023"}, {"Nº": "1019", "PANTONE": "304 fita preta"}, {"Nº": "1020", "PANTONE": "ouro velho"}, {"Nº": "1021", "PANTONE": "129"}, {"Nº": "1022", "PANTONE": "7607"}, {"Nº": "1023", "PANTONE": "1945 c"}, {"Nº": "1024", "PANTONE": "701 vieira sousa"}, {"Nº": "1025", "PANTONE": "7419 vieira de sousa"}, {"Nº": "1026", "PANTONE": "bege"}, {"Nº": "1027", "PANTONE": "199 v. barbeito"}, {"Nº": "1028", "PANTONE": "8181"}, {"Nº": "1029", "PANTONE": "black 4c j.m.f"}, {"Nº": "1030", "PANTONE": "azul claro cottas"}, {"Nº": "1031", "PANTONE": "356 l.f.p lacerda"}, {"Nº": "1032", "PANTONE": "709l.f.p lacerda"}, {"Nº": "1033", "PANTONE": "verde escuro cottas"}, {"Nº": "1034", "PANTONE": "vermelho savam"}, {"Nº": "1035", "PANTONE": "bordeaux savam"}, {"Nº": "1036", "PANTONE": "costa boal creme"}, {"Nº": "1037", "PANTONE": "rosa galfão"}, {"Nº": "1038", "PANTONE": "azul galfão"}, {"Nº": "1039", "PANTONE": "bege silva salgado"}, {"Nº": "1040", "PANTONE": "8720"}, {"Nº": "1041", "PANTONE": "356"}, {"Nº": "1042", "PANTONE": "447 unicskin"}, {"Nº": "1043", "PANTONE": "7464"}, {"Nº": "1044", "PANTONE": "2747"}, {"Nº": "1045", "PANTONE": "7472"}, {"Nº": "1046", "PANTONE": "ouro 873 vieira de sousa"}, {"Nº": "1047", "PANTONE": "p.548 vieira de sousa"}, {"Nº": "1048", "PANTONE": "702 fundo v. sousa"}, {"Nº": "1049", "PANTONE": "cinza eça queiroz"}, {"Nº": "1050", "PANTONE": "vermelho real caves do cedro"}, {"Nº": "1051", "PANTONE": "verde real caves cedro"}, {"Nº": "1052", "PANTONE": "5743"}, {"Nº": "1053", "PANTONE": "ouro pinhal torre"}, {"Nº": "1054", "PANTONE": "bege romaneira"}, {"Nº": "1055", "PANTONE": "362"}, {"Nº": "1056", "PANTONE": "verde adega 23"}, {"Nº": "1057", "PANTONE": "663 c"}, {"Nº": "1058", "PANTONE": "120"}, {"Nº": "1059", "PANTONE": "9382"}, {"Nº": "1060", "PANTONE": "laranja central bairrada"}, {"Nº": "1061", "PANTONE": "Laranja fausto"}, {"Nº": "1062", "PANTONE": "Verde Fausto"}, {"Nº": "1063", "PANTONE": "castanho snappy"}, {"Nº": "1064", "PANTONE": "amarelo qta. vallado"}, {"Nº": "1065", "PANTONE": "Verde Quinta Vallado"}, {"Nº": "1066", "PANTONE": "10123"}, {"Nº": "1067", "PANTONE": "verde melodia"}, {"Nº": "1068", "PANTONE": "0000"}, {"Nº": "1069", "PANTONE": "0000"}, {"Nº": "1070", "PANTONE": "cinza caminhos cruzados"}, {"Nº": "1071", "PANTONE": "2263 u Verde"}, {"Nº": "1072", "PANTONE": "8944 c"}, {"Nº": "1073", "PANTONE": "2757 qta. vallado"}, {"Nº": "1074", "PANTONE": "5467 vallado"}, {"Nº": "1075", "PANTONE": "preto vallado"}, {"Nº": "1076", "PANTONE": "bordeaux vallado"}, {"Nº": "1077", "PANTONE": "5465 wine nature"}, {"Nº": "1078", "PANTONE": "cinza wine nature"}, {"Nº": "1079", "PANTONE": "bege camolas matos"}, {"Nº": "1080", "PANTONE": "amarelo 7409 pacheca"}, {"Nº": "1081", "PANTONE": "p.4695 monte do paço"}, {"Nº": "1082", "PANTONE": "p.4705 monte do paço"}, {"Nº": "1083", "PANTONE": "p.7593 monte do paço"}, {"Nº": "1084", "PANTONE": "creme cortegaça"}, {"Nº": "1085", "PANTONE": "5425 casa boal"}, {"Nº": "1086", "PANTONE": "186 c"}, {"Nº": "1087", "PANTONE": "53-8c"}, {"Nº": "1088", "PANTONE": "363u"}, {"Nº": "1089", "PANTONE": "0000"}, {"Nº": "1090", "PANTONE": "144 sousa"}, {"Nº": "1091", "PANTONE": "7531 u"}, {"Nº": "1092", "PANTONE": "5503c"}, {"Nº": "1093", "PANTONE": "5767 u"}, {"Nº": "1094", "PANTONE": "356u"}, {"Nº": "1095", "PANTONE": "503c"}, {"Nº": "1096", "PANTONE": "2925"}, {"Nº": "1097", "PANTONE": "187c"}, {"Nº": "1098", "PANTONE": "cinza paço do couto"}, {"Nº": "1099", "PANTONE": "573 u"}, {"Nº": "1100", "PANTONE": "3019c barbeito"}, {"Nº": "1101", "PANTONE": "484 romaneira"}, {"Nº": "1102", "PANTONE": "verde claro puzzle"}, {"Nº": "1103", "PANTONE": "verde escuro puzzle"}, {"Nº": "1104", "PANTONE": "verde pacheca"}, {"Nº": "1105", "PANTONE": "0000"}, {"Nº": "1106", "PANTONE": "1665"}, {"Nº": "1107", "PANTONE": "0000"}, {"Nº": "1108", "PANTONE": "cinza 423 costa boal"}, {"Nº": "1109", "PANTONE": "3035 adega 23"}, {"Nº": "1110", "PANTONE": "7557 five under"}, {"Nº": "1111", "PANTONE": "vermelho vale da regua"}, {"Nº": "1112", "PANTONE": "verde labradores feitoria"}, {"Nº": "1113", "PANTONE": "184 c"}, {"Nº": "1114", "PANTONE": "10449c"}, {"Nº": "1115", "PANTONE": "10102c"}, {"Nº": "1116", "PANTONE": "2583"}, {"Nº": "1117", "PANTONE": "142 amarelo qta. cesta"}, {"Nº": "1118", "PANTONE": "vermelho 2035 barbeito"}, {"Nº": "1119", "PANTONE": "verde consubilo"}, {"Nº": "1120", "PANTONE": "ouro claro consubilho"}, {"Nº": "1121", "PANTONE": "ouro escuro consubilh"}, {"Nº": "1122", "PANTONE": "bege consubilo"}, {"Nº": "1123", "PANTONE": "rosa silva salgado"}, {"Nº": "1124", "PANTONE": "0000"}, {"Nº": "1125", "PANTONE": "485 ricardo garrido"}, {"Nº": "1126", "PANTONE": "385 C Casal Branco"}, {"Nº": "1127", "PANTONE": "rosa caves campelo"}, {"Nº": "1128", "PANTONE": "p.13-1"}, {"Nº": "1129", "PANTONE": "p.16-7"}, {"Nº": "1130", "PANTONE": "7725"}, {"Nº": "1131", "PANTONE": "7637 u"}, {"Nº": "1132", "PANTONE": "3546 U"}, {"Nº": "1133", "PANTONE": "626"}, {"Nº": "1134", "PANTONE": "3405"}, {"Nº": "1135", "PANTONE": "bege encosta da capela"}, {"Nº": "1136", "PANTONE": "8001 C"}, {"Nº": "1137", "PANTONE": "rosa 502"}, {"Nº": "1138", "PANTONE": "7544 tamet"}, {"Nº": "1139", "PANTONE": "3015 tamet"}, {"Nº": "1140", "PANTONE": "azul manobras"}, {"Nº": "1141", "PANTONE": "cinza caves da mata"}, {"Nº": "1142", "PANTONE": "Azul Vieira e Souza"}, {"Nº": "1143", "PANTONE": "Amarelo Paciencia"}, {"Nº": "1144", "PANTONE": "vermelho pacheca"}, {"Nº": "1145", "PANTONE": "7642 quintela carlos alonso"}, {"Nº": "1146", "PANTONE": "verde 359 campelo"}, {"Nº": "1147", "PANTONE": "vermelho maria vitoria"}, {"Nº": "1148", "PANTONE": "ouro jorge sousa pinto"}, {"Nº": "1149", "PANTONE": "P.7421 Amarelo150 Magenta450 Preto 140"}, {"Nº": "1150", "PANTONE": "vermelho fita preta"}, {"Nº": "1151", "PANTONE": "azul herdade da calçada"}, {"Nº": "1152", "PANTONE": "cinza herdade da calçada"}, {"Nº": "1153", "PANTONE": "5415 guadiana"}, {"Nº": "1154", "PANTONE": "bordeaux rustica harmonia"}, {"Nº": "1155", "PANTONE": "677 pacheca"}, {"Nº": "1156", "PANTONE": "ouro Frubaça"}, {"Nº": "1157", "PANTONE": "verde claro Frubaça"}, {"Nº": "1158", "PANTONE": "verde escuro Frubaça"}, {"Nº": "1159", "PANTONE": "verde fancystage"}, {"Nº": "1160", "PANTONE": "ouro sacolas do bouro"}, {"Nº": "1161", "PANTONE": "azul escuro vinhas salvador"}, {"Nº": "1162", "PANTONE": "verde aneto"}, {"Nº": "1163", "PANTONE": "123 fancystage"}, {"Nº": "1164", "PANTONE": "2400 fancystage"}, {"Nº": "1165", "PANTONE": "245 fancystage"}, {"Nº": "1166", "PANTONE": "7700 five under"}, {"Nº": "1167", "PANTONE": "638 Azul manual costa e f"}, {"Nº": "1168", "PANTONE": "1645 manual costa e f"}, {"Nº": "1169", "PANTONE": "2034"}, {"Nº": "1170", "PANTONE": "2035 vermelho grenache Pinhal da Torre"}, {"Nº": "1171", "PANTONE": "bege real cave do cedro"}, {"Nº": "1172", "PANTONE": "azul real cave do cedro"}, {"Nº": "1173", "PANTONE": "1807"}, {"Nº": "1174", "PANTONE": "azul camolas e matos"}, {"Nº": "1175", "PANTONE": "verde camolas e matos"}, {"Nº": "1176", "PANTONE": "124-4u"}, {"Nº": "1177", "PANTONE": "7664"}, {"Nº": "1180", "PANTONE": "577 guadiana"}, {"Nº": "1181", "PANTONE": "verde pardos"}, {"Nº": "1182", "PANTONE": "1345 pinhal da torre"}, {"Nº": "1183", "PANTONE": "1777 pinhal da torre"}, {"Nº": "1184", "PANTONE": "168 pinhal da torre"}, {"Nº": "1186", "PANTONE": "castanho barbeito - P - 120 - R032-30"}, {"Nº": "1187", "PANTONE": "verde maria da conceição"}, {"Nº": "1188", "PANTONE": "vermelho rabiosca"}, {"Nº": "1189", "PANTONE": "7479 pecol"}, {"Nº": "1190", "PANTONE": "356 pecol"}, {"Nº": "1191", "PANTONE": "193 pinhal da torre"}, {"Nº": "1192", "PANTONE": "7626 qta. Naide"}, {"Nº": "1193", "PANTONE": "7071 aprox."}, {"Nº": "1195", "PANTONE": "445c"}, {"Nº": "1196", "PANTONE": "2222"}, {"Nº": "1197", "PANTONE": "vermelho grãos"}, {"Nº": "1198", "PANTONE": "551u"}, {"Nº": "1199", "PANTONE": "2260u"}, {"Nº": "1200", "PANTONE": "azul lumina"}, {"Nº": "1201", "PANTONE": "bege lumina"}, {"Nº": "1202", "PANTONE": "8920c"}, {"Nº": "1203", "PANTONE": "205 caves campelo"}, {"Nº": "1204", "PANTONE": "2221"}, {"Nº": "1205", "PANTONE": "8254"}, {"Nº": "1206", "PANTONE": "8620"}, {"Nº": "1207", "PANTONE": "8542"}, {"Nº": "1208", "PANTONE": "8183"}, {"Nº": "1210", "PANTONE": "2378c"}, {"Nº": "1212", "PANTONE": "1807 s. agricula"}, {"Nº": "1213", "PANTONE": "azul daflori"}, {"Nº": "1215", "PANTONE": "rosa vila mada. S. salgado"}, {"Nº": "1216", "PANTONE": "vermelho corte real"}, {"Nº": "1217", "PANTONE": "124-1u vama"}, {"Nº": "1218", "PANTONE": "193c f.t.d"}, {"Nº": "1219", "PANTONE": "4625 f.t.d"}, {"Nº": "1220", "PANTONE": "701c montanha"}, {"Nº": "1221", "PANTONE": "ivarm gray 1u"}, {"Nº": "1222", "PANTONE": "verde pena valley"}, {"Nº": "1223", "PANTONE": "azul aleixo"}, {"Nº": "1224", "PANTONE": "prata soalheiro"}, {"Nº": "1225", "PANTONE": "amarelo qta alowa"}, {"Nº": "1226", "PANTONE": "rosa sexy"}, {"Nº": "1227", "PANTONE": "fundo gramasa wany1"}, {"Nº": "1228", "PANTONE": "7506 vieira sousa"}, {"Nº": "1229", "PANTONE": "469"}, {"Nº": "1230", "PANTONE": "2316 vieira sousa"}, {"Nº": "1231", "PANTONE": "2635"}, {"Nº": "1232", "PANTONE": "7499 costa real"}, {"Nº": "1233", "PANTONE": "5185 costa real"}, {"Nº": "1234", "PANTONE": "200 casa a Paciencia "}, {"Nº": "1235", "PANTONE": "131 casa a Paciencia"}, {"Nº": "1236", "PANTONE": "480 casa a Paciencia"}, {"Nº": "1237", "PANTONE": "3537 casa a Paciencia"}, {"Nº": "1238", "PANTONE": "2623 casa a Paciencia"}, {"Nº": "1239", "PANTONE": "342 j. sousa - **Casa de Santar Dão (verde)** Ama - 205 Cyan 220 Preto 110"}, {"Nº": "1240", "PANTONE": "prata com preto"}, {"Nº": "1241", "PANTONE": "2036 j. sousa"}, {"Nº": "1242", "PANTONE": "p.166"}, {"Nº": "1243", "PANTONE": "p. 468 da alona"}, {"Nº": "1244", "PANTONE": "p.146"}, {"Nº": "1245", "PANTONE": "7540"}, {"Nº": "1246", "PANTONE": "7612"}, {"Nº": "1247", "PANTONE": "10155"}, {"Nº": "1248", "PANTONE": "200 five under"}, {"Nº": "1249", "PANTONE": "bege miguel malheiro"}, {"Nº": "1250", "PANTONE": "729"}, {"Nº": "1251", "PANTONE": "2411"}, {"Nº": "1252", "PANTONE": "7543 qta melgaço"}, {"Nº": "1253", "PANTONE": "7533 qta melgaço"}, {"Nº": "1254", "PANTONE": "7501c qta melgaço"}, {"Nº": "1255", "PANTONE": "47-3u"}, {"Nº": "1256", "PANTONE": "9064c - Romaneira T.W - 500 - Opcaco - 250 - Ama - 24 Magenta - 2 - Preto 6"}, {"Nº": "1257", "PANTONE": "3995 romaneira"}, {"Nº": "1258", "PANTONE": "7531 romaneira"}, {"Nº": "1259", "PANTONE": "2169c mouchão"}, {"Nº": "1260", "PANTONE": "512u mouchão"}, {"Nº": "1261", "PANTONE": "417c mouchão"}, {"Nº": "1262", "PANTONE": "2011 mouchão"}, {"Nº": "1263", "PANTONE": "721u vimbio "}, {"Nº": "1264", "PANTONE": "1788u vimbio"}, {"Nº": "1265", "PANTONE": "116c distribuição"}, {"Nº": "1266", "PANTONE": "698c "}, {"Nº": "1267", "PANTONE": "432 guadiana"}, {"Nº": "1268", "PANTONE": "creme trego ingustolda"}, {"Nº": "1269", "PANTONE": "2384 fita prata"}, {"Nº": "1270", "PANTONE": "7524 fita preta"}, {"Nº": "1271", "PANTONE": "azul fita preta"}, {"Nº": "1272", "PANTONE": "715 fita preta"}, {"Nº": "1273", "PANTONE": "verde aphro wines"}, {"Nº": "1274", "PANTONE": "amarelo paciencia"}, {"Nº": "1275", "PANTONE": "7742 fontaltas"}, {"Nº": "1276", "PANTONE": "300"}, {"Nº": "1277", "PANTONE": "azul aneto tinto"}, {"Nº": "1279", "PANTONE": "7418"}, {"Nº": "1280", "PANTONE": "478"}, {"Nº": "1281", "PANTONE": "p-3-9"}, {"Nº": "1282", "PANTONE": "554"}, {"Nº": "1283", "PANTONE": "8640 santos e santos "}, {"Nº": "1284", "PANTONE": "black u "}, {"Nº": "1285", "PANTONE": "5395"}, {"Nº": "1286", "PANTONE": "rosa adega 23"}, {"Nº": "1287", "PANTONE": "cinza adega 23"}, {"Nº": "1288", "PANTONE": "2312"}, {"Nº": "1289", "PANTONE": "9184"}, {"Nº": "1290", "PANTONE": "109-3c"}, {"Nº": "1291", "PANTONE": "2280"}, {"Nº": "1292", "PANTONE": "552u pacheca"}, {"Nº": "1293", "PANTONE": "7495 pacheca"}, {"Nº": "1294", "PANTONE": "5807 pacheca"}, {"Nº": "1295", "PANTONE": "7612 soalheiro"}, {"Nº": "1296", "PANTONE": "cool grey 6c azul"}, {"Nº": "1297", "PANTONE": "azul progrlcone"}, {"Nº": "1298", "PANTONE": "7717 pubwines"}, {"Nº": "1299", "PANTONE": "9043 alorna "}, {"Nº": "1300", "PANTONE": "2028 alorna"}, {"Nº": "1301", "PANTONE": "542 alorna"}, {"Nº": "1302", "PANTONE": "bright red"}, {"Nº": "1303", "PANTONE": "4975"}, {"Nº": "1304", "PANTONE": "2348u"}, {"Nº": "1305", "PANTONE": "verde defracine"}, {"Nº": "1307", "PANTONE": "7531"}, {"Nº": "1308", "PANTONE": "10330"}, {"Nº": "1309", "PANTONE": "p-68-6c"}, {"Nº": "1310", "PANTONE": "p-160-3c"}, {"Nº": "1311", "PANTONE": "p-3-2c"}, {"Nº": "1312", "PANTONE": "p-37-4c"}, {"Nº": "1313", "PANTONE": "p-140-1c"}, {"Nº": "1314", "PANTONE": "4154c"}, {"Nº": "1315", "PANTONE": "1235"}, {"Nº": "1316", "PANTONE": "7421 alorna"}, {"Nº": "1317", "PANTONE": "7555"}, {"Nº": "1318", "PANTONE": "5763 xisto"}, {"Nº": "1319", "PANTONE": "2047 xisto"}, {"Nº": "1320", "PANTONE": "verde vale tabua"}, {"Nº": "1321", "PANTONE": "azul epordouro"}, {"Nº": "1322", "PANTONE": "644u"}, {"Nº": "1323", "PANTONE": "7551 sobredos"}, {"Nº": "1324", "PANTONE": "450 sobredos"}, {"Nº": "1325", "PANTONE": "7691c pacheca"}, {"Nº": "1326", "PANTONE": "475c"}, {"Nº": "1327", "PANTONE": "7603c"}, {"Nº": "1328", "PANTONE": "7621c"}, {"Nº": "1329", "PANTONE": "warm gray 2u"}, {"Nº": "1330", "PANTONE": "2389u"}, {"Nº": "1331", "PANTONE": "cinza pegadinha"}, {"Nº": "1332", "PANTONE": "laranja rustica harmonia"}, {"Nº": "1333", "PANTONE": "bordeaux rustica harmonia"}, {"Nº": "1334", "PANTONE": "3985c"}, {"Nº": "1336", "PANTONE": "bege Luis Duarte"}, {"Nº": "1337", "PANTONE": "Vermelho Luis Duarte "}, {"Nº": "1338", "PANTONE": "verde feiteira"}, {"Nº": "1340", "PANTONE": "cinza Feiteira"}, {"Nº": "1341", "PANTONE": "vermelho feiteira"}, {"Nº": "1342", "PANTONE": "verde azeredo"}, {"Nº": "1343", "PANTONE": "294"}, {"Nº": "1344", "PANTONE": "verde adega 23"}, {"Nº": "1345", "PANTONE": "p-541 Soalheiro"}, {"Nº": "1346", "PANTONE": "7621 Ortigão"}, {"Nº": "1347", "PANTONE": "Azul rustica harmonia"}, {"Nº": "1348", "PANTONE": "Ouro rustica harmonia "}, {"Nº": "1349", "PANTONE": "7527 epodouro"}, {"Nº": "1350", "PANTONE": "7457 epodouro"}, {"Nº": "1351", "PANTONE": "151 adega 23"}, {"Nº": "1352", "PANTONE": "381 adega 23"}, {"Nº": "1353", "PANTONE": "383 adega 23"}, {"Nº": "1354", "PANTONE": "Vermelho vieira de Sousa"}, {"Nº": "1355", "PANTONE": "cool gray 9"}, {"Nº": "1356", "PANTONE": "131"}, {"Nº": "1357", "PANTONE": "5625 garçal real"}, {"Nº": "1358", "PANTONE": "7697 graça real"}, {"Nº": "1359", "PANTONE": "350"}, {"Nº": "1360", "PANTONE": "Fundo Soalheiro"}, {"Nº": "1361", "PANTONE": "Preto herdade Casa Nova"}, {"Nº": "1362", "PANTONE": "herdade dos casarões"}, {"Nº": "1363", "PANTONE": "7532"}, {"Nº": "1364", "PANTONE": "5195"}, {"Nº": "1365", "PANTONE": "5803 H. dos Casarões"}, {"Nº": "1366", "PANTONE": "7427c"}, {"Nº": "1367", "PANTONE": "Verde claro V. de Sousa"}, {"Nº": "1368", "PANTONE": "Castanho V. de Sousa"}, {"Nº": "1369", "PANTONE": "Bordeaux V. Sousa"}, {"Nº": "1370", "PANTONE": "649 Opordouro"}, {"Nº": "1371", "PANTONE": "202 Opordouro"}, {"Nº": "1372", "PANTONE": "7510"}, {"Nº": "1373", "PANTONE": "Bege Bairrada"}, {"Nº": "1374", "PANTONE": "453u Maria Luisa"}, {"Nº": "1375", "PANTONE": "4031u Maria Luisa"}, {"Nº": "1376", "PANTONE": "Coolgray1 M.luisa"}, {"Nº": "1377", "PANTONE": "2127 M. Luisa"}, {"Nº": "1378", "PANTONE": "5585u Maria Luisa"}, {"Nº": "1379", "PANTONE": "7623"}, {"Nº": "1380", "PANTONE": "256 "}, {"Nº": "1381", "PANTONE": "7580 Mainova"}, {"Nº": "1382", "PANTONE": "Cinza Gransa "}, {"Nº": "1383", "PANTONE": "Verde Interhigiene"}, {"Nº": "1384", "PANTONE": "285 Interhigiene"}, {"Nº": "1385", "PANTONE": "Azul Interhigiene"}, {"Nº": "1386", "PANTONE": "Rosa Herdade Casarões"}, {"Nº": "1387", "PANTONE": "Roxo Interhigiene"}, {"Nº": "1388", "PANTONE": "1011 Interhigiene"}, {"Nº": "1389", "PANTONE": "7533"}, {"Nº": "1390", "PANTONE": "7534"}, {"Nº": "1391", "PANTONE": "355"}, {"Nº": "1392", "PANTONE": "220"}, {"Nº": "1393", "PANTONE": "185"}, {"Nº": "1394", "PANTONE": "7737"}, {"Nº": "1395", "PANTONE": "7544 up"}, {"Nº": "1396", "PANTONE": "3395 up"}, {"Nº": "1397", "PANTONE": "188"}, {"Nº": "1398", "PANTONE": "7556 Interhigiene"}, {"Nº": "1399", "PANTONE": "399"}, {"Nº": "1400", "PANTONE": "8301c"}, {"Nº": "1402", "PANTONE": "9524"}, {"Nº": "1403", "PANTONE": "Dourado Aneto"}, {"Nº": "1404", "PANTONE": "2434"}, {"Nº": "1405", "PANTONE": "2349"}, {"Nº": "1406", "PANTONE": "Verde Blend 361u"}, {"Nº": "1407", "PANTONE": "Bege Solar Pousada"}, {"Nº": "1408", "PANTONE": "Castanho Solar Pousada"}, {"Nº": "1409", "PANTONE": "Bordeaux Cunjubilo"}, {"Nº": "1410", "PANTONE": "p-31-8c"}, {"Nº": "1411", "PANTONE": "p-470u"}, {"Nº": "1412", "PANTONE": "p-482"}, {"Nº": "1413", "PANTONE": "p-540"}, {"Nº": "1414", "PANTONE": "Laranja Paciencia"}, {"Nº": "1415", "PANTONE": "8784"}, {"Nº": "1416", "PANTONE": "Rosa Aphros Wine - B.T - 250 - Ama - 11 - Mag - 20"}, {"Nº": "1417", "PANTONE": "3546 C"}, {"Nº": "1418", "PANTONE": "3288c"}, {"Nº": "1419", "PANTONE": "9043 "}, {"Nº": "1420", "PANTONE": "629 u"}, {"Nº": "1421", "PANTONE": "Vermelho Casa A. P"}, {"Nº": "1422", "PANTONE": "7506"}, {"Nº": "1423", "PANTONE": "469"}, {"Nº": "1424", "PANTONE": "425"}, {"Nº": "1425", "PANTONE": "344 c"}, {"Nº": "1426", "PANTONE": "1595 Barbeito"}, {"Nº": "1427", "PANTONE": "544 Guadiana"}, {"Nº": "1428", "PANTONE": "420"}, {"Nº": "1431", "PANTONE": "2985 c"}, {"Nº": "1432", "PANTONE": "5115 c"}, {"Nº": "1433", "PANTONE": "Ouro Servipal"}, {"Nº": "1434", "PANTONE": "7549 c"}, {"Nº": "1435", "PANTONE": "2260 c"}, {"Nº": "1436", "PANTONE": "3248 c"}, {"Nº": "1437", "PANTONE": "Catanho Solar da Pena"}, {"Nº": "1438", "PANTONE": "176-15 u"}, {"Nº": "1439", "PANTONE": "123"}, {"Nº": "1440", "PANTONE": "4215"}, {"Nº": "1441", "PANTONE": "185 Interhigiene"}, {"Nº": "1442", "PANTONE": "Warm Gray1 Vinha do Cruzeiro"}, {"Nº": "1443", "PANTONE": "2350 u"}, {"Nº": "1444", "PANTONE": "7734 u"}, {"Nº": "1445", "PANTONE": "4017 u"}, {"Nº": "1446", "PANTONE": "8203 Ecopool"}, {"Nº": "1447", "PANTONE": "Cool Gray 2c"}, {"Nº": "1448", "PANTONE": "Cool Gray 8c"}, {"Nº": "1449", "PANTONE": "P. 698"}, {"Nº": "1450", "PANTONE": "2339"}, {"Nº": "1452", "PANTONE": "368 c"}, {"Nº": "1453", "PANTONE": "7743 Interhigiene"}, {"Nº": "1454", "PANTONE": "Verde Encosta da Cesta"}, {"Nº": "1455", "PANTONE": "5595 c"}, {"Nº": "1456", "PANTONE": "129-7 u"}, {"Nº": "1457", "PANTONE": "Cinza Quintas Homem"}, {"Nº": "1458", "PANTONE": "Creme Casa Paciencia"}, {"Nº": "1459", "PANTONE": "5473 u"}, {"Nº": "1460", "PANTONE": "Bege Anselmo Mendes"}, {"Nº": "1461", "PANTONE": "Azul Lumina"}, {"Nº": "1462", "PANTONE": "2116"}, {"Nº": "1463", "PANTONE": "3517 u"}, {"Nº": "1464", "PANTONE": "Quinta Ta."}, {"Nº": "1465", "PANTONE": "116 c"}, {"Nº": "1466", "PANTONE": "204 c"}, {"Nº": "1467", "PANTONE": "346 c"}, {"Nº": "1468", "PANTONE": "143c"}, {"Nº": "1469", "PANTONE": "158c"}, {"Nº": "1470", "PANTONE": "5747 Azeite Carm"}, {"Nº": "1471", "PANTONE": "715"}, {"Nº": "1472", "PANTONE": "7691 u Casa forte P."}, {"Nº": "1473", "PANTONE": "7620 Casa Forte "}, {"Nº": "1474", "PANTONE": "Verde Paraguai"}, {"Nº": "1475", "PANTONE": "876 u"}, {"Nº": "1476", "PANTONE": "Castanho claro Vale do Tabua."}, {"Nº": "1477", "PANTONE": "Castanho escuro Vale do Tabua"}, {"Nº": "1478", "PANTONE": "8383"}, {"Nº": "1479", "PANTONE": "199 Quintas do Rui "}, {"Nº": "1480", "PANTONE": "458c"}, {"Nº": "1481", "PANTONE": "2348c"}, {"Nº": "1482", "PANTONE": "7648c"}, {"Nº": "1483", "PANTONE": "2024"}, {"Nº": "1484", "PANTONE": "Bordeaux Fita Preta"}, {"Nº": "1485", "PANTONE": "2583c"}, {"Nº": "1486", "PANTONE": "728c"}, {"Nº": "1487", "PANTONE": "180u"}, {"Nº": "1488", "PANTONE": "282u"}, {"Nº": "1489", "PANTONE": "347c"}, {"Nº": "1490", "PANTONE": "219c"}, {"Nº": "1491", "PANTONE": "169c"}, {"Nº": "1492", "PANTONE": "Ouro 100 Navarros"}, {"Nº": "1493", "PANTONE": "Preto Carlos Raposo"}, {"Nº": "1494", "PANTONE": "Bordeaux Bernardo"}, {"Nº": "1495", "PANTONE": "567"}, {"Nº": "1496", "PANTONE": "7426c"}, {"Nº": "1497", "PANTONE": "Laraja Linhas Tortas"}, {"Nº": "1498", "PANTONE": "171"}, {"Nº": "1499", "PANTONE": "699"}, {"Nº": "1500", "PANTONE": "Prata Real Export"}, {"Nº": "1501", "PANTONE": "7499c"}, {"Nº": "1502", "PANTONE": "874c"}, {"Nº": "1503", "PANTONE": "7534c"}, {"Nº": "1504", "PANTONE": "871 Real Export"}, {"Nº": "1505", "PANTONE": "5645"}, {"Nº": "1506", "PANTONE": "7598"}, {"Nº": "1507", "PANTONE": "2350"}, {"Nº": "1508", "PANTONE": "10402 "}, {"Nº": "1509", "PANTONE": "188 Fonte C."}, {"Nº": "1510", "PANTONE": "1525"}, {"Nº": "1511", "PANTONE": "2603uc"}, {"Nº": "1512", "PANTONE": "691"}, {"Nº": "1513", "PANTONE": "Warm Gray 6"}, {"Nº": "1514", "PANTONE": "Warm 41 u"}, {"Nº": "1515", "PANTONE": "7622"}, {"Nº": "1516", "PANTONE": "P. 1797 Bordeaux"}, {"Nº": "1517", "PANTONE": "2291"}, {"Nº": "1518", "PANTONE": "Verde J.C Coimbra"}, {"Nº": "1519", "PANTONE": "7621"}, {"Nº": "1520", "PANTONE": "301c"}, {"Nº": "1521", "PANTONE": "7421c"}, {"Nº": "1522", "PANTONE": "193u"}, {"Nº": "1523", "PANTONE": "187 U"}, {"Nº": "1524", "PANTONE": "7691 Brazão Pacheca"}, {"Nº": "1525", "PANTONE": "578 Pacheca"}, {"Nº": "1526", "PANTONE": "5595 Pacheca"}, {"Nº": "1527", "PANTONE": "Ouro Adega 23"}, {"Nº": "1528", "PANTONE": "7535 - Solar de Pousada"}, {"Nº": "1529", "PANTONE": "Cinza Scof II"}, {"Nº": "1530", "PANTONE": "509u"}, {"Nº": "1531", "PANTONE": "163c"}, {"Nº": "1532", "PANTONE": "2707"}, {"Nº": "1533", "PANTONE": "BCH-S 1533"}, {"Nº": "1534", "PANTONE": "BCH-S 1534"}, {"Nº": "1535", "PANTONE": "185 Margarida Vascone"}, {"Nº": "1536", "PANTONE": "Azul Best of Douro"}, {"Nº": "1537", "PANTONE": "8385 Best of Douro"}, {"Nº": "1538", "PANTONE": "320u"}, {"Nº": "1539", "PANTONE": "Azul Carlos Raposo Vinho"}, {"Nº": "1540", "PANTONE": "563 Torre de Menagem"}, {"Nº": "1541", "PANTONE": "9043  MELGAÇO"}, {"Nº": "1542", "PANTONE": "8022"}, {"Nº": "1543", "PANTONE": "7741 Interhigiene 07/2025"}, {"Nº": "1544", "PANTONE": "7571 Interhigiene 07/2025"}, {"Nº": "1545", "PANTONE": "165"}, {"Nº": "1546", "PANTONE": "P. 428"}, {"Nº": "1547", "PANTONE": "4625 COTTAS CASTANHO"}, {"Nº": "1548", "PANTONE": "7672 POR SÍ VIOLETA"}, {"Nº": "1549", "PANTONE": "398 VIEIRA DE SOUSA"}, {"Nº": "1550", "PANTONE": "159 U X"}, {"Nº": "1551", "PANTONE": "174 U X"}, {"Nº": "1552", "PANTONE": "8681- VERDE/DOURADO BARRADAS"}, {"Nº": "1553", "PANTONE": "9043 - BEGE TABARECO"}, {"Nº": "1554", "PANTONE": "7681 Antonieta"}, {"Nº": "1555", "PANTONE": "7502- CREME VINHO ATUAR"}, {"Nº": "1556", "PANTONE": "511 BBQ SAUSAGE"}, {"Nº": "1557", "PANTONE": "4010 Laranja Azeite Master Chef"}, {"Nº": "1559", "PANTONE": "2061"}, {"Nº": "1560", "PANTONE": "creme lavradores da feitoria"}, {"Nº": "1561", "PANTONE": "Azul Silva Salgado"}, {"Nº": "1562", "PANTONE": "2945 Pingo Doce"}, {"Nº": "1563", "PANTONE": "291 Quinta Melgaço"}, {"Nº": "1564", "PANTONE": "495 u"}, {"Nº": "1565", "PANTONE": "584u"}, {"Nº": "1566", "PANTONE": "585u"}, {"Nº": "1567", "PANTONE": "496u"}, {"Nº": "1568", "PANTONE": "290u"}, {"Nº": "1569", "PANTONE": "PACIENCIA 541 U"}, {"Nº": "1570", "PANTONE": "9226 BEGE FUNDO (DOURO. DOC)"}, {"Nº": "1571", "PANTONE": "3536 ALVARINHO VERDE"}, {"Nº": "1572", "PANTONE": "160 ALVARINHO BORDEAUX"}, {"Nº": "1573", "PANTONE": "8781 Quinta da Atela Azul"}, {"Nº": "1574", "PANTONE": "8442 Qt. Atela Bordeaux"}, {"Nº": "1575", "PANTONE": "7539u Qt. dos Lagares. Cinza"}, {"Nº": "1576", "PANTONE": "3599 u Pro El Cor"}, {"Nº": "1577", "PANTONE": "1595 Tawny. Vieira Sousa"}, {"Nº": "1578", "PANTONE": "7572 Tawny. Vieira e Sousa"}, {"Nº": "1579", "PANTONE": "Creme Best Of Douro"}, {"Nº": "1580", "PANTONE": "564 Melgaco"}, {"Nº": "1581", "PANTONE": "561 Melgaço"}, {"Nº": "1582", "PANTONE": "7408 Olibéria Foods"}, {"Nº": "1583", "PANTONE": "5513 Dão"}, {"Nº": "1584", "PANTONE": "2290"}, {"Nº": "1585", "PANTONE": "207 Ruby"}, {"Nº": "1586", "PANTONE": "7619- Fine Ruby"}, {"Nº": "1587", "PANTONE": "7624 - Fine Ruby"}, {"Nº": "1588", "PANTONE": "Fine Tawny 174"}, {"Nº": "1589", "PANTONE": "3305C Real Export"}, {"Nº": "1590", "PANTONE": "Azul Lagrima"}, {"Nº": "1591", "PANTONE": "Laranja Real Export/ Ouro"}, {"Nº": "1592", "PANTONE": "Barbeito Madeira Azul"}, {"Nº": "1593", "PANTONE": "7666 C"}, {"Nº": "1594", "PANTONE": "8922 Laranja/Gold"}, {"Nº": "1595", "PANTONE": "2313"}, {"Nº": "1596", "PANTONE": "10122"}, {"Nº": "1597", "PANTONE": "2423 - Real Cave do Cedro"}, {"Nº": "1598", "PANTONE": "7642 Papatazzi - Mag- 330 - Ama - 80 - Preto 200"}, {"Nº": "1599", "PANTONE": "Castanho Paparazzi - 2322"}, {"Nº": "1600", "PANTONE": "Castanho Paparazzi 7519"}, {"Nº": "1601", "PANTONE": "Castanho Paparazzi - 4725"}, {"Nº": "1602", "PANTONE": "Bordeaux - Paparazzi"}, {"Nº": "1603", "PANTONE": "7634"}, {"Nº": "1604", "PANTONE": "200u - R.Red - 221.70 - Am - 73.80 - Preto 9"}, {"Nº": "1605", "PANTONE": "BORDEUX SILVA  CARLOS\\n     \\nRUBI 139 WARM 111 AMA 140 PRETO 100"}, {"Nº": "1606", "PANTONE": "9160u - Melgaço - T.W - 500 - Amarelo - 55 - Red. 032 - 7"}, {"Nº": "1607", "PANTONE": "P.278u - Melgaço - T.W - 400 - Am - 4 -Reflex 35 - Preto- 3"}, {"Nº": "1608", "PANTONE": "7402u - Melgaço - T.W - 500 - Ama - 100 - R.Red - 8 - Preto  - 1"}, {"Nº": "1609", "PANTONE": "2175u - Melgaço  - T.W 80 - Cyan - 150 - Reflex- 200"}, {"Nº": "1610", "PANTONE": "9202u - Melgaço - Y - 180g - R.032 - 45g - Black - 18g - T.w- 350g"}, {"Nº": "1611", "PANTONE": "555u - Melgaço - Y- 200g - Reflex - 155 - Black - 3 - W.Red - 15"}, {"Nº": "1612", "PANTONE": "Laranja fita preta  um   laranjinho"}, {"Nº": "1613", "PANTONE": "Pankir - p.10125 - Ama - 153.50 - R.red - 10.50 - Silver - 140"}, {"Nº": "1614", "PANTONE": "ANETO - 5747 - YELLOW - 210 - GREEN - 44 - BLACK - 91"}, {"Nº": "1615", "PANTONE": "398 QUINTA DO CASTRO AMA 285 VERDE 7 PRETO 30"}, {"Nº": "1616", "PANTONE": "P. 7420 - W.R - 81 RUB.R -50 PRETO - 21 TW-152"}, {"Nº": "1617", "PANTONE": "W.GRAY 1  -- B.T-300 - BLACK-4 - AMA - 6 - RWD 032 - 1"}, {"Nº": "1618", "PANTONE": "AMA XICO SBIDO - B.T - 200 - AMA - 120 - R.RED - 6 - CYAN - 1 - PRETO 2"}, {"Nº": "1619", "PANTONE": "P.696- BORDEAUX XICO SBIDO - B.T - 450 - RED032 - 400 - PRETO - 235 - CYAN - 11 - AMA- 55 - B.O - 60"}, {"Nº": "1620", "PANTONE": "P.2269 - T.W-240 - Y - 105 - C - 31 - BLACK - 2"}, {"Nº": "1621", "PANTONE": "487"}, {"Nº": "1622", "PANTONE": "2087"}, {"Nº": "1623", "PANTONE": "2045c - T.W - 100 - Mag- 40g - Cyan - 1 - Ama 3"}, {"Nº": "1624", "PANTONE": "7418u - R.032 - 250 - Yellow - 50 - Preto - 40 - T.W - 250"}, {"Nº": "1625", "PANTONE": "verde tag wine  BT 500   AMA 30  LARANJA 33 VERDE 38  PRETO 25"}, {"Nº": "1209", "PANTONE": "8121"}, {"Nº": "1626", "PANTONE": "8925C - PRATA - 40 - OURO - 40 - RED032 - 60 - ORANGE - 60"}, {"Nº": "1627", "PANTONE": "PRETO  SILVA CARLOS     PRETO  500   AMA 40"}, {"Nº": "1628", "PANTONE": "Azul Silva & Carlos - Reflex - 500 - preto - 180 - ama -40 mag-100"}, {"Nº": "1629", "PANTONE": "Verm. Silva & Carlos - Ama- 370 - Magenta - 350 - Preto - 20"}, {"Nº": "1630", "PANTONE": "138c - Ama - 430 - W.R - 35  - Preto -8"}, {"Nº": "1631", "PANTONE": "392u - Y - 500 - Green - 30 - Dense B - 66"}, {"Nº": "1632", "PANTONE": "330u - Y - 120 - C - 420 - Dense B - 120"}, {"Nº": "1633", "PANTONE": "Preto Quinta de Amares - 1K - P.Black - 100g - Amarelo"}, {"Nº": "1634", "PANTONE": "5615U - Ama - 160 - Cyan - 75 - Preto - 150"}, {"Nº": "1635", "PANTONE": "W. Gray - 3 . T.W - 500 - Ama - 16 - Red032 - 4 - P-26"}, {"Nº": "1636", "PANTONE": "\"P. 693 - T.W - 700 - Ama - 40 - Red032 - 100 - Preto - 44"}, {"Nº": "1637", "PANTONE": "553c - Yellow - 175 - Reflex - 160 - black - 80"}, {"Nº": "1638", "PANTONE": "7470 - T.W - 150 - Ama - 100 - Cyan - 540 - Reflex - 140 - Preto - 180"}, {"Nº": "1639", "PANTONE": "P2333 - T.W - 600 - Amarelo 24 - W.R - 8 - Preto - 160"}, {"Nº": "1640", "PANTONE": "433u.  Opaco  - 300 - Ama - 10 - Preto- 300"}, {"Nº": "1641", "PANTONE": "457 - Ama - 650 - W.R 40 - Reflex - 32"}, {"Nº": "1642", "PANTONE": "5767U T.W - 200  Yellow - 50. Green -25 . R.Red - 2 -K - 40"}, {"Nº": "1643", "PANTONE": "7499U. Y - 100 -  R.Red -7-T.W - 400"}, {"Nº": "1644", "PANTONE": "7497c Romaneira - T.W - 200 - AMA - 34 - Green - 3 - Preto -52 -  W.Red - 5"}, {"Nº": "1645", "PANTONE": "P. 1815 Y - 300 - R.Red - 270 - Black - 140"}, {"Nº": "1646", "PANTONE": "1815 - Ama - 300 - R.Red - 270 - Preto - 140"}, {"Nº": "1451", "PANTONE": "2727 C"}, {"Nº": "153", "PANTONE": "W.Gray 5 - t.w - 400 - Y 15 - Red.32 -4 -Preto 35 (COSMOS) Five under"}, {"Nº": "1650", "PANTONE": "Verde Alvarinho"}, {"Nº": "1652", "PANTONE": "Verde Alvarinho Trajadura"}, {"Nº": "1651", "PANTONE": "Verde Loureiro"}, {"Nº": "1656", "PANTONE": "7524 C"}, {"Nº": "1657", "PANTONE": "7494 C"}, {"Nº": "1660", "PANTONE": "398 U Aproximado"}, {"Nº": "1661", "PANTONE": "7550 U"}];
+
+  // ============================================================
+  //  Estado da aplicação
+  // ============================================================
+  let pantoneData = [];
+  let apiUrl = localStorage.getItem("pantone_api_url") || "";
+  let autoRefreshTimer = null;
+  let configVisible = localStorage.getItem("pantone_api_url") ? false : true;
+
+  // ============================================================
+  //  Inicialização
+  // ============================================================
+  document.addEventListener("DOMContentLoaded", () => {
+    document.getElementById("urlInput").value = apiUrl;
+    if (!configVisible) document.getElementById("configPanel").style.display = "none";
+    if (apiUrl) {
+      loadFromCloud();
+    } else {
+      // Sem URL configurado: usar dados padrão localmente
+      pantoneData = JSON.parse(localStorage.getItem("pantones")) || DEFAULT_DATA;
+      renderTable();
+      setStatus("warn", "Sem sincronização configurada — a usar dados locais");
+    }
+  });
+
+  // ============================================================
+  //  Status bar
+  // ============================================================
+  function setStatus(type, msg, lastSync) {
+    const bar  = document.getElementById("statusBar");
+    const text = document.getElementById("statusText");
+    const last = document.getElementById("lastSyncText");
+    bar.className = type; // ok | error | sync | (vazio)
+    text.textContent = msg;
+    if (lastSync) last.textContent = "Última sync: " + lastSync;
+  }
+
+  // ============================================================
+  //  Configuração do URL
+  // ============================================================
+  function saveUrl() {
+    const val = document.getElementById("urlInput").value.trim();
+    if (!val || !val.startsWith("https://script.google.com")) {
+      document.getElementById("configStatus").textContent = "⚠️ URL inválido. Deve começar por https://script.google.com";
+      return;
+    }
+    apiUrl = val;
+    localStorage.setItem("pantone_api_url", apiUrl);
+    document.getElementById("configStatus").textContent = "✅ URL guardado!";
+    document.getElementById("configPanel").style.display = "none";
+    configVisible = false;
+    loadFromCloud();
+  }
+
+  function toggleConfig() {
+    configVisible = !configVisible;
+    document.getElementById("configPanel").style.display = configVisible ? "block" : "none";
+    document.getElementById("urlInput").value = apiUrl;
+  }
+
+  // ============================================================
+  //  Cloud: Carregar dados (GET)
+  // ============================================================
+  async function loadFromCloud() {
+    if (!apiUrl) return;
+    setStatus("sync", "A sincronizar...");
+    document.getElementById("refreshBtn").disabled = true;
+    try {
+      const res = await fetch(apiUrl + "?t=" + Date.now(), { method: "GET", redirect: "follow" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const json = await res.json();
+      if (json.status !== "ok") throw new Error(json.message || "Erro desconhecido");
+      if (json.data && json.data.length > 0) {
+        pantoneData = json.data;
+        localStorage.setItem("pantones", JSON.stringify(pantoneData)); // cache local
+        renderTable();
+        const now = new Date().toLocaleTimeString("pt-PT");
+        setStatus("ok", "Sincronizado — " + pantoneData.length + " Pantones", now);
+      } else {
+        // Cloud vazia — usar cache local ou dados padrão
+        pantoneData = JSON.parse(localStorage.getItem("pantones")) || DEFAULT_DATA;
+        renderTable();
+        setStatus("warn", "Cloud vazia — a usar dados locais. Use ☁️ Importar dados para a Cloud.");
+      }
+    } catch (err) {
+      // Falha de rede — usar cache local
+      const cached = localStorage.getItem("pantones");
+      if (cached) {
+        pantoneData = JSON.parse(cached);
+        renderTable();
+        setStatus("error", "Erro de ligação — a usar cache local. " + err.message);
+      } else {
+        pantoneData = DEFAULT_DATA;
+        renderTable();
+        setStatus("error", "Erro de ligação — sem cache. " + err.message);
+      }
+    } finally {
+      document.getElementById("refreshBtn").disabled = false;
+    }
+  }
+
+  // ============================================================
+  //  Cloud: Enviar mutação (POST)
+  // ============================================================
+  async function postAction(payload) {
+    if (!apiUrl) {
+      // Sem cloud: apenas local
+      localStorage.setItem("pantones", JSON.stringify(pantoneData));
+      return true;
+    }
+    try {
+      const res = await fetch(apiUrl, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain" },
+        redirect: "follow",
+        body: JSON.stringify(payload)
+      });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const json = await res.json();
+      if (json.status !== "ok") throw new Error(json.message || "Erro");
+      localStorage.setItem("pantones", JSON.stringify(pantoneData)); // atualizar cache
+      return true;
+    } catch (err) {
+      setStatus("error", "Erro ao guardar na Cloud: " + err.message);
+      return false;
+    }
+  }
+
+  // ============================================================
+  //  Auto-refresh
+  // ============================================================
+  function startAutoRefresh() {
+    // Auto-refresh desativado
+  }
+
+  // ============================================================
+  //  Importação inicial para a Cloud (1ª vez)
+  // ============================================================
+  async function importInitialData() {
+    if (!apiUrl) {
+      document.getElementById("configStatus").textContent = "⚠️ Guarde primeiro o URL do Apps Script.";
+      return;
+    }
+    confirm2(
+      "Importar dados para a Cloud?",
+      "Isto irá enviar " + DEFAULT_DATA.length + " Pantones para o Google Sheets. Use apenas na primeira configuração.",
+      async () => {
+        document.getElementById("configStatus").textContent = "⏳ A importar " + DEFAULT_DATA.length + " entradas...";
+        setStatus("sync", "A importar dados para a Cloud...");
+        try {
+          const res = await fetch(apiUrl, {
+            method: "POST",
+            headers: { "Content-Type": "text/plain" },
+            redirect: "follow",
+            body: JSON.stringify({ action: "bulk_import", data: DEFAULT_DATA })
+          });
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          const json = await res.json();
+          if (json.status !== "ok") throw new Error(json.message || "Erro");
+          document.getElementById("configStatus").textContent = "✅ " + json.count + " Pantones importados com sucesso!";
+          await loadFromCloud();
+        } catch (err) {
+          document.getElementById("configStatus").textContent = "❌ Erro: " + err.message;
+          setStatus("error", "Erro na importação: " + err.message);
+        }
+      }
+    );
+  }
+
+  // ============================================================
+  //  Render tabela
+  // ============================================================
+  const PAGE_SIZE = 50;
+  let currentPage = 1;
+  let filteredData = [];
+
+  function renderTable() {
+    const q = (document.getElementById("searchBar")?.value || "").toLowerCase().trim();
+    filteredData = q
+      ? pantoneData.filter(p =>
+          p["Nº"].toLowerCase().includes(q) ||
+          p["PANTONE"].toLowerCase().includes(q) ||
+          (p["FORMULA"] || "").toLowerCase().includes(q)
+        )
+      : pantoneData;
+
+    const totalPages = Math.max(1, Math.ceil(filteredData.length / PAGE_SIZE));
+    if (currentPage > totalPages) currentPage = totalPages;
+
+    const start = (currentPage - 1) * PAGE_SIZE;
+    const pageItems = filteredData.slice(start, start + PAGE_SIZE);
+
+    const tbody = document.querySelector("#pantoneTable tbody");
+    tbody.innerHTML = "";
+    pageItems.forEach((p) => {
+      const index = pantoneData.indexOf(p);
+      const row = document.createElement("tr");
+      row.innerHTML = `
+        <td>${p["Nº"]}</td>
+        <td contenteditable="false" ondblclick="activateEdit(this,${index},'pantone')" class="editable-cell">${p["PANTONE"]}</td>
+        <td contenteditable="false" ondblclick="activateEdit(this,${index},'formula')" class="editable-cell formula-cell">${p["FORMULA"] || ""}</td>
+        <td class="actions">
+          <button class="danger" onclick="confirmDelete(${index})">Excluir</button>
+        </td>
+      `;
+      tbody.appendChild(row);
+    });
+
+    const countEl = document.getElementById("countInfo");
+    if (q) {
+      countEl.textContent = filteredData.length + " resultado(s) de " + pantoneData.length + " Pantones";
+    } else {
+      countEl.textContent = pantoneData.length + " Pantones registados";
+    }
+    renderPagination(totalPages);
+  }
+
+  function renderPagination(totalPages) {
+    const pg = document.getElementById("pagination");
+    if (!pg) return;
+    pg.innerHTML = "";
+    if (totalPages <= 1) return;
+
+    const start = (currentPage - 1) * PAGE_SIZE + 1;
+    const end   = Math.min(currentPage * PAGE_SIZE, filteredData.length);
+
+    const info = document.createElement("span");
+    info.style.cssText = "font-size:13px;color:#6b7280;white-space:nowrap;";
+    info.textContent = start + "–" + end + " de " + filteredData.length;
+    pg.appendChild(info);
+
+    const btnPrev = document.createElement("button");
+    btnPrev.textContent = "‹ Anterior";
+    btnPrev.disabled = currentPage === 1;
+    btnPrev.onclick = () => { currentPage--; renderTable(); window.scrollTo(0,0); };
+    pg.appendChild(btnPrev);
+
+    const maxBtns = 7;
+    let ps = Math.max(1, currentPage - Math.floor(maxBtns / 2));
+    let pe = Math.min(totalPages, ps + maxBtns - 1);
+    if (pe - ps < maxBtns - 1) ps = Math.max(1, pe - maxBtns + 1);
+
+    if (ps > 1) {
+      const b = document.createElement("button"); b.textContent = "1";
+      b.onclick = () => { currentPage = 1; renderTable(); window.scrollTo(0,0); };
+      pg.appendChild(b);
+      if (ps > 2) { const d = document.createElement("span"); d.textContent = "…"; d.style.cssText="padding:0 4px;color:#9ca3af;"; pg.appendChild(d); }
+    }
+    for (let i = ps; i <= pe; i++) {
+      const b = document.createElement("button"); b.textContent = i;
+      if (i === currentPage) { b.style.cssText="background:#2563eb;color:#fff;border-color:#2563eb;font-weight:600;"; }
+      b.onclick = ((page) => () => { currentPage = page; renderTable(); window.scrollTo(0,0); })(i);
+      pg.appendChild(b);
+    }
+    if (pe < totalPages) {
+      if (pe < totalPages - 1) { const d = document.createElement("span"); d.textContent = "…"; d.style.cssText="padding:0 4px;color:#9ca3af;"; pg.appendChild(d); }
+      const b = document.createElement("button"); b.textContent = totalPages;
+      b.onclick = () => { currentPage = totalPages; renderTable(); window.scrollTo(0,0); };
+      pg.appendChild(b);
+    }
+    const btnNext = document.createElement("button");
+    btnNext.textContent = "Próximo ›";
+    btnNext.disabled = currentPage === totalPages;
+    btnNext.onclick = () => { currentPage++; renderTable(); window.scrollTo(0,0); };
+    pg.appendChild(btnNext);
+  }
+
+  // ============================================================
+  //  Pesquisa / filtro
+  // ============================================================
+  function filterTable() {
+    currentPage = 1;
+    renderTable();
+  }
+
+  // ============================================================
+  //  Ordenação
+  // ============================================================
+  function sortTable(n) {
+    const keys = ["Nº", "PANTONE", "FORMULA"];
+    const key = keys[n] || "Nº";
+    pantoneData.sort((a, b) => {
+      const valA = (a[key] || "").toLowerCase();
+      const valB = (b[key] || "").toLowerCase();
+      return valA.localeCompare(valB, undefined, { numeric: true });
+    });
+    renderTable();
+  }
+
+  // ============================================================
+  //  Adicionar Pantone
+  // ============================================================
+  async function addPantone() {
+    const numero  = document.getElementById("numeroInput").value.trim();
+    const pantone = document.getElementById("pantoneInput").value.trim();
+    if (!numero || !pantone) return alert("Preencha os dois campos.");
+    // Verificar duplicado
+    if (pantoneData.find(p => p["Nº"] === numero)) {
+      return alert("Já existe um Pantone com o número " + numero + ".");
+    }
+    pantoneData.push({ "Nº": numero, "PANTONE": pantone, "FORMULA": "" });
+    renderTable();
+    document.getElementById("numeroInput").value  = "";
+    document.getElementById("pantoneInput").value = "";
+    setStatus("sync", "A guardar...");
+    const ok = await postAction({ action: "add", numero, pantone, formula: "" });
+    if (ok) setStatus("ok", "Adicionado: " + pantone + " (" + numero + ")", new Date().toLocaleTimeString("pt-PT"));
+  }
+
+  // ============================================================
+  //  Editar Pantone (inline)
+  // ============================================================
+  // ── Duplo clique para editar ──────────────────────────────────
+  function activateEdit(cell, index, field) {
+    if (cell.contentEditable === "true") return;
+    const original = cell.innerText;
+    cell.contentEditable = "true";
+    cell.classList.add("cell-editing");
+    cell.focus();
+    const range = document.createRange();
+    range.selectNodeContents(cell);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+
+    function onKey(e) {
+      if (e.key === "Escape") {
+        cell.innerText = original;
+        deactivateCell(cell);
+        cell.removeEventListener("keydown", onKey);
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        cell.removeEventListener("keydown", onKey);
+        commitCellEdit(cell, index, field, original);
+      }
+    }
+    cell.addEventListener("keydown", onKey);
+    cell.addEventListener("blur", function onBlur() {
+      cell.removeEventListener("blur", onBlur);
+      cell.removeEventListener("keydown", onKey);
+      commitCellEdit(cell, index, field, original);
+    }, { once: true });
+  }
+
+  function deactivateCell(cell) {
+    cell.contentEditable = "false";
+    cell.classList.remove("cell-editing");
+  }
+
+  async function commitCellEdit(cell, index, field, original) {
+    const clean = cell.innerText.trim();
+    deactivateCell(cell);
+    if (clean === original) return;
+    if (!clean && field === "pantone") { cell.innerText = original; return; }
+    const numero = pantoneData[index]["Nº"];
+    if (field === "pantone") {
+      pantoneData[index]["PANTONE"] = clean;
+      cell.classList.add("cell-saved");
+      setTimeout(() => cell.classList.remove("cell-saved"), 1200);
+      setStatus("sync", "A guardar edição...");
+      const ok = await postAction({ action: "edit", numero, pantone: clean });
+      if (ok) setStatus("ok", "Editado: " + clean, new Date().toLocaleTimeString("pt-PT"));
+      else { pantoneData[index]["PANTONE"] = original; cell.innerText = original; cell.classList.add("cell-error"); setTimeout(() => cell.classList.remove("cell-error"), 1200); }
+    } else {
+      pantoneData[index]["FORMULA"] = clean;
+      cell.classList.add("cell-saved");
+      setTimeout(() => cell.classList.remove("cell-saved"), 1200);
+      setStatus("sync", "A guardar fórmula...");
+      const ok = await postAction({ action: "edit_formula", numero, formula: clean });
+      if (ok) setStatus("ok", "Fórmula guardada — Nº " + numero, new Date().toLocaleTimeString("pt-PT"));
+      else { pantoneData[index]["FORMULA"] = original; cell.innerText = original; cell.classList.add("cell-error"); setTimeout(() => cell.classList.remove("cell-error"), 1200); }
+    }
+  }
+
+  async function editPantone(index, newName) { /* mantido por compatibilidade */ }
+
+  // ============================================================
+  //  Eliminar Pantone
+  // ============================================================
+  function confirmDelete(index) {
+    const p = pantoneData[index];
+    confirm2(
+      "Eliminar Pantone?",
+      "Nº " + p["Nº"] + " — " + p["PANTONE"],
+      () => deletePantone(index)
+    );
+  }
+
+  async function deletePantone(index) {
+    const numero = pantoneData[index]["Nº"];
+    pantoneData.splice(index, 1);
+    renderTable();
+    setStatus("sync", "A eliminar...");
+    const ok = await postAction({ action: "delete", numero });
+    if (ok) setStatus("ok", "Eliminado: Nº " + numero, new Date().toLocaleTimeString("pt-PT"));
+  }
+
+  // ============================================================
+  //  Editar Fórmula (inline)
+  // ============================================================
+  async function editFormula(index, newFormula) { /* mantido por compatibilidade */ }
+
+  // ============================================================
+  //  Modal de confirmação
+  // ============================================================
+  let _modalCallback = null;
+  function confirm2(title, msg, cb) {
+    document.getElementById("modalTitle").textContent = title;
+    document.getElementById("modalMsg").textContent   = msg;
+    _modalCallback = cb;
+    document.getElementById("modal").classList.add("open");
+    document.getElementById("modalConfirm").onclick = () => { closeModal(); cb(); };
+  }
+  function closeModal() {
+    document.getElementById("modal").classList.remove("open");
+  }
+
+  // ============================================================
+  //  Senha + requestConfigAccess
+  // ============================================================
+  const CONFIG_PASSWORD = "1234"; // ← altere esta senha
+
+  function requestConfigAccess() {
+    if (configVisible) { toggleConfig(); return; }
+    const pwd = prompt("🔒 Senha para configurações:");
+    if (pwd === null) return;
+    if (pwd === CONFIG_PASSWORD) { toggleConfig(); }
+    else { alert("❌ Senha incorreta."); }
+  }
+
+  // ============================================================
+  //  Importar LocalStorage → Cloud
+  // ============================================================
+  async function importFromLocalStorage() {
+    const raw = localStorage.getItem("pantones");
+    if (!raw) { document.getElementById("configStatus").textContent = "⚠️ LocalStorage vazio neste browser."; return; }
+    let localData;
+    try { localData = JSON.parse(raw); } catch(e) { document.getElementById("configStatus").textContent = "❌ Erro: " + e.message; return; }
+    if (!localData || !localData.length) { document.getElementById("configStatus").textContent = "⚠️ LocalStorage vazio."; return; }
+    if (!apiUrl) { document.getElementById("configStatus").textContent = "⚠️ Guarde primeiro o URL."; return; }
+    confirm2(
+      "Importar LocalStorage para a Cloud?",
+      "Encontrados " + localData.length + " Pantones. Isto irá SUBSTITUIR todos os dados na Cloud. Confirmar?",
+      async () => {
+        document.getElementById("configStatus").textContent = "⏳ A enviar " + localData.length + " entradas...";
+        setStatus("sync", "A importar LocalStorage para a Cloud...");
+        try {
+          const res = await fetch(apiUrl, {
+            method: "POST",
+            headers: { "Content-Type": "text/plain" },
+            redirect: "follow",
+            body: JSON.stringify({ action: "bulk_import", data: localData })
+          });
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          const json = await res.json();
+          if (json.status !== "ok") throw new Error(json.message || "Erro");
+          document.getElementById("configStatus").textContent = "✅ " + json.count + " Pantones importados!";
+          await loadFromCloud();
+        } catch(e) {
+          document.getElementById("configStatus").textContent = "❌ Erro: " + e.message;
+          setStatus("error", "Erro: " + e.message);
+        }
+      }
+    );
+  }
+
+  </script>
+</body>
+</html>
